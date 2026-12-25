@@ -101,4 +101,24 @@ object BudgieSleepAndCareLogic {
     fun wakeFromNap(state: BudgieCareState, nowMs: Long = System.currentTimeMillis()): BudgieCareState {
         return state.copy(napUntilMs = 0L, lastUpdatedMs = nowMs)
     }
+
+    /**
+     * Evaluates whether a care notification should be sent given screen interactivity and night sleep.
+     */
+    fun shouldSendCareNotification(
+        state: BudgieCareState,
+        isScreenOn: Boolean,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (!state.careNotificationsEnabled) return false
+        if (isNightSleepNow(state, nowMs)) return false
+        if (!state.isHungry && !state.isThirsty) return false
+        if (isScreenOn) return true
+
+        return when (state.screenOffNotificationMode) {
+            com.muhabbetkusum.app.model.ScreenOffNotificationMode.NEVER -> false
+            com.muhabbetkusum.app.model.ScreenOffNotificationMode.ONLY_WHEN_HUNGRY -> state.isHungry
+            com.muhabbetkusum.app.model.ScreenOffNotificationMode.ALWAYS -> true
+        }
+    }
 }

@@ -16,17 +16,15 @@ import com.muhabbetkusum.app.engine.BudgieSleepAndCareLogic
 import com.muhabbetkusum.app.model.BudgieBehavior
 import com.muhabbetkusum.app.model.BudgieCareState
 import com.muhabbetkusum.app.model.BudgiePose
-import com.muhabbetkusum.app.render.RealisticBudgieRenderer
+import com.muhabbetkusum.app.render3d.BudgieGLOffscreenRenderer
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 
 /**
- * Interactive Android Home Screen Widget displaying the user's customized realistic 3D budgerigar.
- *
- * Uses goAsync() + multi-frame flipbook bursts + reliable MediaPlayer audio on USAGE_MEDIA
- * so tapping the bird or Öt / Sev / Yem / Su buttons produces visible live animation and sound
- * directly on the home screen! (Tapping the bird's name opens the full app.)
+ * Interactive 3D Home Screen Widget displaying the real-time 3D OpenGL ES budgerigar
+ * (plus optional 2nd companion friend), supporting transparent background option,
+ * 6-frame tap animation bursts, and strict Android Media volume audio.
  */
 class BudgieAppWidgetProvider : AppWidgetProvider() {
 
@@ -80,11 +78,10 @@ class BudgieAppWidgetProvider : AppWidgetProvider() {
                     else -> return@Thread
                 }
 
-                // Play audio reliably on Media stream
                 BudgieSoundEngine.playOneShotOnMediaStream(
                     context = appCtx,
                     type = sound,
-                    volume = care.soundVolume,
+                    soundEnabled = care.soundEnabled,
                     isNightQuiet = isNight && care.nightQuietMode
                 )
 
@@ -100,10 +97,9 @@ class BudgieAppWidgetProvider : AppWidgetProvider() {
                     Thread.sleep(270L)
                 }
 
-                // Settle back cleanly into current idle/sleep posture
                 updateWidgetsToIdle(appCtx, mgr, ids)
             } catch (_: Throwable) {
-                // Keep widget resilient against process interruption
+                // Keep widget resilient
             } finally {
                 pendingResult.finish()
             }
@@ -233,13 +229,18 @@ class BudgieAppWidgetProvider : AppWidgetProvider() {
             statusText: String,
             pose: BudgiePose
         ) {
-            val appearance = BudgieRepository.getInstance(context).appearance.value
-            val renderer = RealisticBudgieRenderer()
-            val birdBitmap = renderer.renderSnapshotBitmap(
-                width = 400,
-                height = 440,
+            val repo = BudgieRepository.getInstance(context)
+            val appearance = repo.appearance.value
+            val compApp = if (care.companionEnabled) repo.companionAppearance.value else null
+            val compPose = if (compApp != null) pose.copy(headTiltDeg = -pose.headTiltDeg * 0.6f) else null
+
+            val birdBitmap = BudgieGLOffscreenRenderer.renderSnapshotBitmap(
+                width = 420,
+                height = 460,
                 appearance = appearance,
                 pose = pose,
+                companionAppearance = compApp,
+                companionPose = compPose,
                 drawPerch = true,
                 drawProps = true
             )
@@ -265,12 +266,14 @@ class BudgieAppWidgetProvider : AppWidgetProvider() {
             val feedPi = actionPi(ACTION_FEED, 3003)
             val waterPi = actionPi(ACTION_WATER, 3004)
 
+            val bgRes = if (care.widgetTransparentBg) android.R.color.transparent else R.drawable.widget_bg
+
             for (id in appWidgetIds) {
                 val views = RemoteViews(context.packageName, R.layout.widget_budgie).apply {
+                    setInt(R.id.widget_root, "setBackgroundResource", bgRes)
                     setTextViewText(R.id.widget_name, care.name)
                     setTextViewText(R.id.widget_status, statusText)
                     setImageViewBitmap(R.id.widget_bird_image, birdBitmap)
-                    // Tapping bird name/status opens full app; tapping bird itself chirps & animates!
                     setOnClickPendingIntent(R.id.widget_name, openAppPi)
                     setOnClickPendingIntent(R.id.widget_status, openAppPi)
                     setOnClickPendingIntent(R.id.widget_bird_image, chirpPi)

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -21,7 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NightsStay
@@ -60,8 +58,10 @@ import com.muhabbetkusum.app.ui.components.InteractiveBudgieStage
 @Composable
 fun HomeBudgieScreen(
     appearance: BudgieAppearance,
+    companionAppearance: BudgieAppearance?,
     careState: BudgieCareState,
     behaviorEngine: BudgieBehaviorEngine,
+    companionEngine: BudgieBehaviorEngine,
     onTapBird: () -> Unit,
     onPetStroke: () -> Unit,
     onPetFinished: () -> Unit,
@@ -90,7 +90,6 @@ fun HomeBudgieScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Header row: bird name + live status + quick day/night sleep preview toggle
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -98,7 +97,7 @@ fun HomeBudgieScreen(
         ) {
             Column {
                 Text(
-                    text = careState.name,
+                    text = if (companionAppearance != null) "${careState.name} & Arkadaşı" else careState.name,
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold
                 )
@@ -125,11 +124,11 @@ fun HomeBudgieScreen(
             }
         }
 
-        // Interactive Realistic Budgie Stage
+        // Interactive 3D OpenGL ES Stage
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(320.dp),
+                .height(325.dp),
             shape = RoundedCornerShape(28.dp),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
@@ -142,6 +141,8 @@ fun HomeBudgieScreen(
                     appearance = appearance,
                     careState = careState,
                     behaviorEngine = behaviorEngine,
+                    companionAppearance = companionAppearance,
+                    companionEngine = companionEngine,
                     onTapBird = onTapBird,
                     onPetStroke = onPetStroke,
                     onPetFinished = onPetFinished,
@@ -149,7 +150,6 @@ fun HomeBudgieScreen(
                     onRequestSpontaneousNap = onRequestSpontaneousNap
                 )
 
-                // Subtle touch hint at bottom of stage
                 Surface(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -168,7 +168,6 @@ fun HomeBudgieScreen(
             }
         }
 
-        // Primary 4 Care Actions (Yem, Su, Öt, Şekerleme)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -203,7 +202,6 @@ fun HomeBudgieScreen(
             )
         }
 
-        // Clean 4-Metric Vitals Card
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
@@ -217,40 +215,19 @@ fun HomeBudgieScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    VitalBar(
-                        label = "Tokluk",
-                        value = careState.hunger,
-                        color = Color(0xFFD69229),
-                        modifier = Modifier.weight(1f)
-                    )
-                    VitalBar(
-                        label = "Su",
-                        value = careState.thirst,
-                        color = Color(0xFF2D95D6),
-                        modifier = Modifier.weight(1f)
-                    )
+                    VitalBar("Tokluk", careState.hunger, Color(0xFFD69229), Modifier.weight(1f))
+                    VitalBar("Su", careState.thirst, Color(0xFF2D95D6), Modifier.weight(1f))
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    VitalBar(
-                        label = "Mutluluk",
-                        value = careState.happiness,
-                        color = Color(0xFFD95B7A),
-                        modifier = Modifier.weight(1f)
-                    )
-                    VitalBar(
-                        label = "Enerji",
-                        value = careState.energy,
-                        color = Color(0xFF3E9C5C),
-                        modifier = Modifier.weight(1f)
-                    )
+                    VitalBar("Mutluluk", careState.happiness, Color(0xFFD95B7A), Modifier.weight(1f))
+                    VitalBar("Enerji", careState.energy, Color(0xFF3E9C5C), Modifier.weight(1f))
                 }
             }
         }
 
-        // Authentic Budgerigar Movements Strip (1-tap trigger to watch any natural movement)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 text = "Doğal Hareketler",
@@ -259,6 +236,7 @@ fun HomeBudgieScreen(
             )
             val quickBehaviors = remember {
                 listOf(
+                    "Dala Uç" to BudgieBehavior.FLY_TO_BRANCH,
                     "Kafa Salla" to BudgieBehavior.HEAD_BOB,
                     "Kanat Ger" to BudgieBehavior.WING_STRETCH,
                     "Tüy Kabart" to BudgieBehavior.FLUFF_SHUDDER,

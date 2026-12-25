@@ -16,8 +16,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -35,8 +36,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.muhabbetkusum.app.model.BudgieBehavior
 import com.muhabbetkusum.app.model.BudgieCareState
+import com.muhabbetkusum.app.model.ScreenOffNotificationMode
 import com.muhabbetkusum.app.overlay.BudgieOverlayService
 import com.muhabbetkusum.app.wallpaper.BudgieWallpaperService
 import com.muhabbetkusum.app.widget.BudgieAppWidgetProvider
@@ -59,7 +61,8 @@ import com.muhabbetkusum.app.widget.BudgieAppWidgetProvider
 fun HomeScreenSettingsScreen(
     careState: BudgieCareState,
     overlayActive: Boolean,
-    onUpdateCare: ((BudgieCareState) -> BudgieCareState) -> Unit
+    onUpdateCare: ((BudgieCareState) -> BudgieCareState) -> Unit,
+    onRecallFloatingBird: () -> Unit
 ) {
     val context = LocalContext.current
     var nameDraft by remember(careState.name) { mutableStateOf(careState.name) }
@@ -78,7 +81,7 @@ fun HomeScreenSettingsScreen(
             fontWeight = FontWeight.Bold
         )
 
-        // 1. Floating Home Screen Bird Card (Primary Mode)
+        // 1. Floating Home Screen 3D Bird Card
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -90,10 +93,10 @@ fun HomeScreenSettingsScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Layers, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(8.dp))
-                    Text("Yüzen Kuş (Ana Ekran Üstü)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Yüzen 3D Kuş (Ana Ekran Üstü)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
                 Text(
-                    text = "Kuş doğrudan ekranında durur. Dokununca öter, okşayınca kendini sevdirir, basılı tutup taşıyabilir, çift dokunup yem/su verebilirsin.",
+                    text = "Dokun: Ötsün • Okşa: Sevdirsin • Basılı tut: Taşı • Çift dokun: Yem/Su • Üst üste 5 hızlı dokunuş: Uçup 5 dk gizlenir.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -132,6 +135,16 @@ fun HomeScreenSettingsScreen(
                 ) {
                     Text(if (overlayActive) "Yüzen Kuşu Gizle" else "Ana Ekranda Yüzen Kuşu Başlat")
                 }
+
+                if (overlayActive && careState.isHiddenNow()) {
+                    OutlinedButton(
+                        onClick = onRecallFloatingBird,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text("Uçup Giden Kuşu Hemen Geri Çağır")
+                    }
+                }
             }
         }
 
@@ -152,7 +165,7 @@ fun HomeScreenSettingsScreen(
                     Icon(Icons.Rounded.Wallpaper, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Text("Canlı Duvar Kağıdı", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Ekstra izin olmadan ana ekranda dalda yaşar.",
+                        "Gerçek 3D dallarda sürekli hareketli yaşar.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -188,7 +201,7 @@ fun HomeScreenSettingsScreen(
                     Icon(Icons.Rounded.Widgets, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Text("Ana Ekran Widget'ı", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Dokununca canlanıp öter; kesintisiz hareket için Yüzen Kuş veya Duvar Kağıdı seç.",
+                        "Dokununca canlanıp öter; arka plan şeffaf olabilir.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -215,7 +228,7 @@ fun HomeScreenSettingsScreen(
             }
         }
 
-        // 3. Sleep, Sound & Care Preferences
+        // 3. Companion, Widget Transparency, Sleep, Media Sound & Screen-Off Notifications
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -224,7 +237,7 @@ fun HomeScreenSettingsScreen(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Uyku, Ses ve Bakım", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("Kuşlar, Uyku ve Bildirimler", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 
                 OutlinedTextField(
                     value = nameDraft,
@@ -239,7 +252,22 @@ fun HomeScreenSettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // Night sleep hour selectors
+                SettingSwitchRow(
+                    title = "Yanına bir arkadaş daha ekle (2. Kuş)",
+                    subtitle = "Tipini Seç ekranından ikisini de ayrı renklendirebilirsin.",
+                    checked = careState.companionEnabled,
+                    onCheckedChange = { enabled -> onUpdateCare { it.copy(companionEnabled = enabled) } }
+                )
+
+                SettingSwitchRow(
+                    title = "Widget için transparan arka plan",
+                    subtitle = "Kart kutusunu kaldırıp kuşu doğrudan duvar kağıdının üstünde gösterir.",
+                    checked = careState.widgetTransparentBg,
+                    onCheckedChange = { enabled -> onUpdateCare { it.copy(widgetTransparentBg = enabled) } }
+                )
+
+                HorizontalDivider()
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -268,35 +296,48 @@ fun HomeScreenSettingsScreen(
                 )
 
                 SettingSwitchRow(
+                    title = "Kuş sesleri açık",
+                    subtitle = "Ses seviyesi doğrudan telefonunun Medya sesine bağlıdır.",
+                    checked = careState.soundEnabled,
+                    onCheckedChange = { enabled -> onUpdateCare { it.copy(soundEnabled = enabled) } }
+                )
+
+                SettingSwitchRow(
                     title = "Gece sessiz modu (uyurken kısık)",
                     checked = careState.nightQuietMode,
                     onCheckedChange = { enabled -> onUpdateCare { it.copy(nightQuietMode = enabled) } }
                 )
 
+                HorizontalDivider()
+
                 SettingSwitchRow(
-                    title = "Yem & su nazik hatırlatmaları",
+                    title = "Yem & su bildirimleri",
                     checked = careState.careNotificationsEnabled,
                     onCheckedChange = { enabled -> onUpdateCare { it.copy(careNotificationsEnabled = enabled) } }
                 )
 
-                Column {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Ses Seviyesi", style = MaterialTheme.typography.bodyMedium)
-                        Text("${(careState.soundVolume * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
+                if (careState.careNotificationsEnabled) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Ekran kapalıyken bildirim gönderimi",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(ScreenOffNotificationMode.entries) { mode ->
+                                FilterChip(
+                                    selected = careState.screenOffNotificationMode == mode,
+                                    onClick = { onUpdateCare { it.copy(screenOffNotificationMode = mode) } },
+                                    label = { Text(mode.displayName, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
                     }
-                    Slider(
-                        value = careState.soundVolume,
-                        onValueChange = { v -> onUpdateCare { it.copy(soundVolume = v) } },
-                        valueRange = 0f..1f
-                    )
                 }
             }
         }
 
-        // 4. Expandable Authentic Budgerigar Body Language Guide
+        // 4. Expandable Budgerigar Behavior Guide
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -341,6 +382,7 @@ fun HomeScreenSettingsScreen(
 @Composable
 private fun SettingSwitchRow(
     title: String,
+    subtitle: String? = null,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
@@ -349,7 +391,16 @@ private fun SettingSwitchRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

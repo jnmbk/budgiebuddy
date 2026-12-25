@@ -27,9 +27,22 @@ android {
         }
     }
 
+    signingConfigs {
+        create("consistentDev") {
+            storeFile = file("budgiebuddy-dev.jks")
+            storePassword = "budgiebuddy"
+            keyAlias = "budgiebuddy"
+            keyPassword = "budgiebuddy"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("consistentDev")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("consistentDev")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

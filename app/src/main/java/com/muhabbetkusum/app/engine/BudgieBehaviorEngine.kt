@@ -11,13 +11,15 @@ import kotlin.random.Random
 
 /**
  * Autonomous 60 FPS behavioral animation engine modeling authentic Melopsittacus undulatus movements:
- * - Natural circadian night sleep (head tucked into back/wing feathers)
+ * - Natural circadian night sleep (head tucked smoothly behind shoulder feathers)
  * - Occasional spontaneous daytime naps
- * - All 15 researched behaviors (head bobbing + eye pinning, wing/leg stretch, fluff shudder + tail wag,
- *   preening, one-foot contentment, morning wing flaps, yawning, beak grinding, petting bliss, seed eating, water drinking)
+ * - Spontaneous flight arcs between main wooden branch and upper side branch (FLY_TO_BRANCH)
+ * - 5 rapid consecutive taps trigger FLY_AWAY (bird flies offscreen & stays hidden for 5 minutes!)
  */
 class BudgieBehaviorEngine(
-    private val onSoundRequest: (BudgieSoundType) -> Unit = {}
+    private val enableFiveTapFlyAway: Boolean = false,
+    private val onSoundRequest: (BudgieSoundType) -> Unit = {},
+    private val onFlyAwayTriggered: () -> Unit = {}
 ) {
     private val rng = Random.Default
 
@@ -28,11 +30,9 @@ class BudgieBehaviorEngine(
     private var behaviorElapsedSec = 0f
     private var behaviorDurationSec = 4.5f
 
-    // Natural randomized eye blinking
     private var blinkTimerSec = 2.4f
     private var blinkProgress = -1f
 
-    // Continuous smooth petting state
     private var pettingHeat = 0f
     private var lastPetSoundSec = -10f
 
@@ -46,10 +46,18 @@ class BudgieBehaviorEngine(
     private var smoothEat = 0f
     private var smoothDrink = 0f
 
-    // Idle curious look target
-    private var curiousTiltTarget = 16f
+    // Branch hopping state: 0 = main lower perch, 1 = upper side perch
+    private var currentBranch = 0
+    private var targetBranch = 0
+    private var currentPerchX = 0f
+    private var currentPerchY = 0f
+    private var currentPerchZ = 0f
 
-    // Force-override sleep preview mode (for testing night sleep in app if desired)
+    // 5-rapid-tap fly-away detector (5 taps within 2.5 seconds -> bird flies away for 5 min!)
+    private val recentTapTimestamps = ArrayDeque<Long>(8)
+    private var flyAwayElapsedSec = -1f
+
+    private var curiousTiltTarget = 16f
     var forceNightPreview: Boolean = false
 
     fun triggerBehavior(behavior: BudgieBehavior, playSound: Boolean = true) {
@@ -65,6 +73,8 @@ class BudgieBehaviorEngine(
             BudgieBehavior.PREENING -> 3.4f
             BudgieBehavior.ONE_FOOT_REST -> 6.0f + rng.nextFloat() * 4.0f
             BudgieBehavior.WING_FLAP -> 1.5f
+            BudgieBehavior.FLY_TO_BRANCH -> 1.35f
+            BudgieBehavior.FLY_AWAY -> 1.25f
             BudgieBehavior.YAWNING -> 1.7f
             BudgieBehavior.BEAK_GRINDING -> 2.6f
             BudgieBehavior.EAT_SEEDS -> 3.6f
@@ -75,12 +85,24 @@ class BudgieBehaviorEngine(
         if (behavior == BudgieBehavior.CURIOUS_TILT) {
             curiousTiltTarget = (if (rng.nextBoolean()) 1f else -1f) * (15f + rng.nextFloat() * 9f)
         }
+        if (behavior == BudgieBehavior.FLY_TO_BRANCH) {
+            targetBranch = if (currentBranch == 0) 1 else 0
+        }
+        if (behavior == BudgieBehavior.EAT_SEEDS || behavior == BudgieBehavior.DRINK_WATER) {
+            // Return to main lower perch where seed/water bowls sit
+            currentBranch = 0
+            targetBranch = 0
+        }
+        if (behavior == BudgieBehavior.FLY_AWAY) {
+            flyAwayElapsedSec = 0f
+        }
         if (playSound) {
             when (behavior) {
                 BudgieBehavior.HEAD_BOB -> {
                     onSoundRequest(if (rng.nextFloat() < 0.42f) BudgieSoundType.WARBLE_HAPPY else BudgieSoundType.CHIRP_CONTACT)
                 }
-                BudgieBehavior.WING_FLAP -> onSoundRequest(BudgieSoundType.WING_FLAP)
+                BudgieBehavior.WING_FLAP, BudgieBehavior.FLY_TO_BRANCH -> onSoundRequest(BudgieSoundType.WING_FLAP)
+                BudgieBehavior.FLY_AWAY -> onSoundRequest(BudgieSoundType.WING_FLAP)
                 BudgieBehavior.BEAK_GRINDING -> onSoundRequest(BudgieSoundType.BEAK_GRIND)
                 BudgieBehavior.YAWNING -> onSoundRequest(BudgieSoundType.YAWN_SQUEAK)
                 BudgieBehavior.EAT_SEEDS -> onSoundRequest(BudgieSoundType.SEED_EAT)
@@ -92,41 +114,54 @@ class BudgieBehaviorEngine(
     }
 
     /**
-     * Handles a tap on the bird.
+     * Handles a tap on the bird. 5 rapid taps within 2.5 seconds scares the bird so it flies away for 5 minutes!
      */
     fun onTap(careState: BudgieCareState, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (enableFiveTapFlyAway && careState.isHiddenNow(nowMs)) return false
+
+        // Track 5 rapid consecutive taps within 2.5 seconds (Floating Overlay bird only!)
+        if (enableFiveTapFlyAway) {
+            recentTapTimestamps.addLast(nowMs)
+            while (recentTapTimestamps.isNotEmpty() && nowMs - recentTapTimestamps.first() > 2500L) {
+                recentTapTimestamps.removeFirst()
+            }
+            if (recentTapTimestamps.size >= 5) {
+                recentTapTimestamps.clear()
+                triggerBehavior(BudgieBehavior.FLY_AWAY, playSound = true)
+                onFlyAwayTriggered()
+                return true
+            }
+        }
+
         val isNight = forceNightPreview || BudgieSleepAndCareLogic.isNightSleepNow(careState, nowMs)
         if (isNight) {
-            // Soft sleepy murmur without rudely waking the bird during night sleep
             onSoundRequest(BudgieSoundType.SLEEPY_MURMUR)
-            smoothSleepTuck = 0.52f // brief sleepy peek before tucking back in!
+            smoothSleepTuck = 0.50f
             return false
         }
         if (currentBehavior == BudgieBehavior.DAY_NAP) {
-            // Gently wake from daytime nap with a cute yawn or stretch!
             triggerBehavior(if (rng.nextBoolean()) BudgieBehavior.WING_STRETCH else BudgieBehavior.YAWNING, playSound = true)
             return true
         }
-        // Enthusiastic budgie response: head-bob + chirp/warble or playful wing flap
+
         val roll = rng.nextFloat()
         when {
-            roll < 0.65f -> triggerBehavior(BudgieBehavior.HEAD_BOB, playSound = true)
-            roll < 0.85f -> {
+            roll < 0.58f -> triggerBehavior(BudgieBehavior.HEAD_BOB, playSound = true)
+            roll < 0.78f -> {
                 triggerBehavior(BudgieBehavior.CURIOUS_TILT, playSound = false)
                 onSoundRequest(BudgieSoundType.CHIRP_CONTACT)
             }
-            else -> {
+            roll < 0.90f -> {
                 triggerBehavior(BudgieBehavior.FLUFF_SHUDDER, playSound = false)
                 onSoundRequest(BudgieSoundType.CHIRP_CONTACT)
             }
+            else -> triggerBehavior(BudgieBehavior.FLY_TO_BRANCH, playSound = true)
         }
         return true
     }
 
-    /**
-     * Handles continuous finger stroking/petting across the bird.
-     */
     fun onPetStroke(careState: BudgieCareState, nowMs: Long = System.currentTimeMillis()) {
+        if (careState.isHiddenNow(nowMs)) return
         val isNight = forceNightPreview || BudgieSleepAndCareLogic.isNightSleepNow(careState, nowMs)
         if (isNight) {
             if (totalTimeSec - lastPetSoundSec > 2.2f) {
@@ -139,7 +174,8 @@ class BudgieBehaviorEngine(
         pettingHeat = (pettingHeat + 0.22f).coerceAtMost(1.0f)
         if (currentBehavior != BudgieBehavior.PETTING_BLISS &&
             currentBehavior != BudgieBehavior.EAT_SEEDS &&
-            currentBehavior != BudgieBehavior.DRINK_WATER
+            currentBehavior != BudgieBehavior.DRINK_WATER &&
+            currentBehavior != BudgieBehavior.FLY_TO_BRANCH
         ) {
             triggerBehavior(BudgieBehavior.PETTING_BLISS, playSound = false)
         } else {
@@ -152,9 +188,6 @@ class BudgieBehaviorEngine(
         }
     }
 
-    /**
-     * Advances animation clock by [dtSec] and returns the next 60 FPS [BudgiePose].
-     */
     fun step(
         dtSec: Float,
         careState: BudgieCareState,
@@ -167,9 +200,49 @@ class BudgieBehaviorEngine(
         pettingHeat = (pettingHeat - dt * 0.55f).coerceAtLeast(0f)
 
         val isNight = forceNightPreview || BudgieSleepAndCareLogic.isNightSleepNow(careState, nowMs)
+
+        // Handle 5-minute fly-away hide state (Floating Overlay bird only)
+        if (enableFiveTapFlyAway && careState.isHiddenNow(nowMs)) {
+            if (flyAwayElapsedSec < 0f) {
+                // Already hidden from an earlier session/view
+                return BudgiePose(
+                    behavior = BudgieBehavior.FLY_AWAY,
+                    timeSec = totalTimeSec,
+                    isHidden = true,
+                    isNightAmbiance = isNight
+                )
+            }
+            flyAwayElapsedSec += dt
+            val fp = (flyAwayElapsedSec / 1.15f).coerceIn(0f, 1f)
+            if (fp >= 1f) {
+                return BudgiePose(
+                    behavior = BudgieBehavior.FLY_AWAY,
+                    timeSec = totalTimeSec,
+                    isHidden = true,
+                    isNightAmbiance = isNight
+                )
+            }
+            return BudgiePose(
+                behavior = BudgieBehavior.FLY_AWAY,
+                timeSec = totalTimeSec,
+                wingFlapAngle = abs(sin(flyAwayElapsedSec * 34f)),
+                tailFan = 0.7f,
+                perchPosX = currentPerchX + fp * 1.45f,
+                perchPosY = currentPerchY + fp * fp * 1.95f,
+                perchPosZ = currentPerchZ - fp * 0.65f,
+                isHidden = false,
+                isNightAmbiance = isNight
+            )
+        } else if (flyAwayElapsedSec >= 0f || currentBehavior == BudgieBehavior.FLY_AWAY) {
+            // 5 minutes elapsed (or user clicked Recall): fly gracefully back onto main branch!
+            flyAwayElapsedSec = -1f
+            currentBranch = 0
+            targetBranch = 0
+            triggerBehavior(BudgieBehavior.WING_FLAP, playSound = true)
+        }
+
         val isDayNap = BudgieSleepAndCareLogic.isDayNapActive(careState, nowMs)
 
-        // Enforce circadian night sleep & active daytime nap
         if (isNight) {
             if (currentBehavior != BudgieBehavior.NIGHT_SLEEP &&
                 currentBehavior != BudgieBehavior.EAT_SEEDS &&
@@ -190,18 +263,18 @@ class BudgieBehaviorEngine(
                 behaviorDurationSec = 20f
             }
         } else if (currentBehavior == BudgieBehavior.NIGHT_SLEEP || currentBehavior == BudgieBehavior.DAY_NAP) {
-            // Morning wake-up stretch!
             triggerBehavior(BudgieBehavior.WING_STRETCH, playSound = false)
             onSoundRequest(BudgieSoundType.CHIRP_CONTACT)
         }
 
-        // Autonomous state transitions when current behavior completes
         if (behaviorElapsedSec >= behaviorDurationSec &&
             currentBehavior != BudgieBehavior.NIGHT_SLEEP &&
             currentBehavior != BudgieBehavior.DAY_NAP
         ) {
-            if (currentBehavior == BudgieBehavior.PREENING) {
-                // Real budgies almost always finish preening with a fluff-shudder & tail wag!
+            if (currentBehavior == BudgieBehavior.FLY_TO_BRANCH) {
+                currentBranch = targetBranch
+                triggerBehavior(BudgieBehavior.CURIOUS_TILT, playSound = false)
+            } else if (currentBehavior == BudgieBehavior.PREENING) {
                 triggerBehavior(BudgieBehavior.FLUFF_SHUDDER, playSound = false)
             } else if (currentBehavior == BudgieBehavior.YAWNING && careState.daytimeNapsEnabled && rng.nextFloat() < 0.35f) {
                 onRequestSpontaneousNap?.invoke()
@@ -213,7 +286,6 @@ class BudgieBehaviorEngine(
             }
         }
 
-        // Natural randomized blinking
         blinkTimerSec -= dt
         if (blinkTimerSec <= 0f) {
             blinkProgress = 0f
@@ -231,7 +303,10 @@ class BudgieBehaviorEngine(
 
         val p = (behaviorElapsedSec / behaviorDurationSec).coerceIn(0f, 1f)
 
-        // Compute target continuous pose variables
+        // Branch 3D coordinates (Main branch = (0,0,0), Upper-right branch = (0.48, 0.42, -0.18))
+        val b0x = 0f; val b0y = 0f; val b0z = 0f
+        val b1x = 0.46f; val b1y = 0.40f; val b1z = -0.18f
+
         var targetFluff = 0f
         var targetCheekFluff = pettingHeat
         var targetOneFoot = 0f
@@ -253,9 +328,35 @@ class BudgieBehaviorEngine(
         var tailWag = 0f
         var tailFan = 0f
 
+        // Compute perch position (resting on currentBranch OR parabolic 3D flight arc!)
+        if (currentBehavior == BudgieBehavior.FLY_TO_BRANCH) {
+            val sx = if (currentBranch == 0) b0x else b1x
+            val sy = if (currentBranch == 0) b0y else b1y
+            val sz = if (currentBranch == 0) b0z else b1z
+            val ex = if (targetBranch == 0) b0x else b1x
+            val ey = if (targetBranch == 0) b0y else b1y
+            val ez = if (targetBranch == 0) b0z else b1z
+
+            val smoothP = p * p * (3f - 2f * p)
+            val arcLift = sin(p * PI.toFloat()) * 0.34f
+            currentPerchX = sx + (ex - sx) * smoothP
+            currentPerchY = sy + (ey - sy) * smoothP + arcLift
+            currentPerchZ = sz + (ez - sz) * smoothP + sin(p * PI.toFloat()) * 0.14f
+            wingFlap = abs(sin(behaviorElapsedSec * 32f)) * sin(p * PI.toFloat())
+            tailFan = 0.75f * sin(p * PI.toFloat())
+            headOffY = -6f * sin(p * PI.toFloat())
+        } else {
+            val tx = if (currentBranch == 0) b0x else b1x
+            val ty = if (currentBranch == 0) b0y else b1y
+            val tz = if (currentBranch == 0) b0z else b1z
+            val pLerp = (dt * 8f).coerceAtMost(1f)
+            currentPerchX += (tx - currentPerchX) * pLerp
+            currentPerchY += (ty - currentPerchY) * pLerp
+            currentPerchZ += (tz - currentPerchZ) * pLerp
+        }
+
         when (currentBehavior) {
             BudgieBehavior.IDLE -> {
-                // Subtle curious alert glance
                 headTilt = sin(totalTimeSec * 0.85f) * 3.5f
             }
             BudgieBehavior.CURIOUS_TILT -> {
@@ -265,7 +366,6 @@ class BudgieBehaviorEngine(
                 eyePin = 0.25f * ease
             }
             BudgieBehavior.HEAD_BOB -> {
-                // Authentic rapid rhythmic budgerigar vertical head-bobbing + eye pinning!
                 val env = sin(p * PI.toFloat())
                 val bobWave = sin(behaviorElapsedSec * 19.5f)
                 headOffY = bobWave * 11.5f * env
@@ -284,7 +384,6 @@ class BudgieBehaviorEngine(
                 beakOpen = maxOf(0f, sin(totalTimeSec * 5f)) * 0.14f
             }
             BudgieBehavior.WING_STRETCH -> {
-                // Smooth rise, luxurious hold, smooth tuck!
                 val env = when {
                     p < 0.25f -> p / 0.25f
                     p < 0.72f -> 1f
@@ -298,18 +397,13 @@ class BudgieBehaviorEngine(
             }
             BudgieBehavior.FLUFF_SHUDDER -> {
                 when {
-                    p < 0.30f -> {
-                        // Puff into a cute round feather ball
-                        targetFluff = (p / 0.30f)
-                    }
+                    p < 0.30f -> targetFluff = (p / 0.30f)
                     p < 0.68f -> {
-                        // Brisk whole-body feather shake!
                         targetFluff = 1.0f
                         shudderX = sin(behaviorElapsedSec * 58f)
-                        wingFlap = 0.14f * abs(sin(behaviorElapsedSec * 42f))
+                        wingFlap = 0.16f * abs(sin(behaviorElapsedSec * 42f))
                     }
                     else -> {
-                        // Snappy happy tail wag finish!
                         val tp = (p - 0.68f) / 0.32f
                         targetFluff = (1f - tp) * 0.5f
                         tailWag = sin(tp * PI.toFloat() * 6f) * 16f * (1f - tp * 0.35f)
@@ -335,6 +429,7 @@ class BudgieBehaviorEngine(
                 tailFan = 0.6f * env
                 beakOpen = 0.25f * env
             }
+            BudgieBehavior.FLY_TO_BRANCH, BudgieBehavior.FLY_AWAY -> Unit
             BudgieBehavior.YAWNING -> {
                 val env = sin(p * PI.toFloat())
                 beakOpen = env * 0.96f
@@ -359,13 +454,11 @@ class BudgieBehaviorEngine(
                 targetDrink = sin(minOf(1f, p * 4f) * PI.toFloat() * 0.5f) * (if (p > 0.85f) (1f - p) / 0.15f else 1f)
                 val cycle = (totalTimeSec * 1.15f) % 1f
                 if (cycle < 0.52f) {
-                    // Dipping beak into water
                     val d = sin((cycle / 0.52f) * PI.toFloat())
                     headOffY = 16f * d * targetDrink
                     headOffX = -10f * d * targetDrink
                     beakOpen = 0.22f * d
                 } else {
-                    // Tilting head upward to swallow!
                     val s = sin(((cycle - 0.52f) / 0.48f) * PI.toFloat())
                     headTilt = 22f * s * targetDrink
                     headOffY = -8f * s * targetDrink
@@ -390,7 +483,6 @@ class BudgieBehaviorEngine(
             }
         }
 
-        // Smooth interpolation for silky 60 FPS transitions
         val lerp = (dt * 6.5f).coerceAtMost(1f)
         smoothFluff += (targetFluff - smoothFluff) * lerp
         smoothCheekFluff += (targetCheekFluff - smoothCheekFluff) * lerp
@@ -428,6 +520,10 @@ class BudgieBehaviorEngine(
             drinkProgress = smoothDrink,
             sleepTuckAmount = smoothSleepTuck,
             pettingIntensity = pettingHeat,
+            perchPosX = currentPerchX,
+            perchPosY = currentPerchY,
+            perchPosZ = currentPerchZ,
+            isHidden = false,
             showHungryHint = careState.isHungry,
             showThirstyHint = careState.isThirsty && !careState.isHungry,
             isNightAmbiance = isNight
@@ -440,21 +536,22 @@ class BudgieBehaviorEngine(
     ) {
         val roll = rng.nextFloat()
         when {
-            roll < 0.20f -> triggerBehavior(BudgieBehavior.CURIOUS_TILT, playSound = false)
-            roll < 0.34f -> triggerBehavior(BudgieBehavior.PREENING, playSound = false)
-            roll < 0.48f -> triggerBehavior(BudgieBehavior.ONE_FOOT_REST, playSound = false)
-            roll < 0.60f -> triggerBehavior(BudgieBehavior.WING_STRETCH, playSound = false)
-            roll < 0.72f -> triggerBehavior(BudgieBehavior.FLUFF_SHUDDER, playSound = false)
-            roll < 0.80f -> triggerBehavior(BudgieBehavior.BEAK_GRINDING, playSound = true)
-            roll < 0.87f -> triggerBehavior(BudgieBehavior.YAWNING, playSound = false)
-            roll < 0.94f -> triggerBehavior(BudgieBehavior.HEAD_BOB, playSound = true)
-            roll < 0.97f -> triggerBehavior(BudgieBehavior.WING_FLAP, playSound = true)
+            roll < 0.16f -> triggerBehavior(BudgieBehavior.CURIOUS_TILT, playSound = false)
+            roll < 0.28f -> triggerBehavior(BudgieBehavior.PREENING, playSound = false)
+            roll < 0.40f -> triggerBehavior(BudgieBehavior.ONE_FOOT_REST, playSound = false)
+            roll < 0.50f -> triggerBehavior(BudgieBehavior.WING_STRETCH, playSound = false)
+            roll < 0.62f -> triggerBehavior(BudgieBehavior.FLUFF_SHUDDER, playSound = false)
+            roll < 0.74f -> triggerBehavior(BudgieBehavior.FLY_TO_BRANCH, playSound = true)
+            roll < 0.82f -> triggerBehavior(BudgieBehavior.BEAK_GRINDING, playSound = true)
+            roll < 0.89f -> triggerBehavior(BudgieBehavior.YAWNING, playSound = false)
+            roll < 0.95f -> triggerBehavior(BudgieBehavior.HEAD_BOB, playSound = true)
+            roll < 0.98f -> triggerBehavior(BudgieBehavior.WING_FLAP, playSound = true)
             else -> {
                 if (careState.daytimeNapsEnabled && careState.energy < 0.80f) {
                     onRequestSpontaneousNap?.invoke()
                     triggerBehavior(BudgieBehavior.DAY_NAP, playSound = false)
                 } else {
-                    triggerBehavior(BudgieBehavior.CURIOUS_TILT, playSound = false)
+                    triggerBehavior(BudgieBehavior.FLY_TO_BRANCH, playSound = true)
                 }
             }
         }

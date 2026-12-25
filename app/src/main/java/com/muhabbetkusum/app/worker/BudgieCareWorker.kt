@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -25,7 +26,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Periodic background worker that updates vitals, refreshes home screen widgets,
- * and sends a gentle care notification during daytime when the budgie wants seeds or water.
+ * and respects user screen-off notification rules (e.g. never when screen is off, or only when hungry).
  */
 class BudgieCareWorker(
     appContext: Context,
@@ -36,12 +37,14 @@ class BudgieCareWorker(
         val repo = BudgieRepository.getInstance(applicationContext)
         val state = repo.refreshVitals()
 
-        // Keep home screen widgets visually in sync (e.g., entering night sleep or getting hungry)
         BudgieAppWidgetProvider.updateAllWidgets(applicationContext)
 
-        val isNight = BudgieSleepAndCareLogic.isNightSleepNow(state)
-        if (state.careNotificationsEnabled && !isNight && (state.isHungry || state.isThirsty)) {
-            sendGentleReminder(state.name, state.isHungry, state.isThirsty)
+        val powerManager = applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val isScreenOn = powerManager.isInteractive
+
+        if (BudgieSleepAndCareLogic.shouldSendCareNotification(state, isScreenOn)) {
+            val notifyThirsty = isScreenOn && state.isThirsty
+            sendGentleReminder(state.name, state.isHungry, notifyThirsty)
         }
         return Result.success()
     }
@@ -59,7 +62,7 @@ class BudgieCareWorker(
 
         val text = when {
             hungry && thirsty -> "$birdName biraz acıktı ve susadı. Yem ve taze su ister misin?"
-            hungry -> "$birdName yemliğine bakıyor, biraz darı yemi verebilirsin."
+            hungry -> "$birdName acıktı, biraz darı yemi verebilirsin."
             else -> "$birdName biraz susadı, taze su zamanı!"
         }
 

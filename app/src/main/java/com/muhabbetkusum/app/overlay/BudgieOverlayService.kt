@@ -8,10 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
@@ -24,6 +21,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
@@ -35,31 +33,36 @@ import com.muhabbetkusum.app.engine.BudgieBehaviorEngine
 import com.muhabbetkusum.app.engine.BudgieSleepAndCareLogic
 import com.muhabbetkusum.app.model.BudgieBehavior
 import com.muhabbetkusum.app.model.BudgiePose
-import com.muhabbetkusum.app.render.RealisticBudgieRenderer
+import com.muhabbetkusum.app.render3d.BudgieGLTextureView
 import com.muhabbetkusum.app.widget.BudgieAppWidgetProvider
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.hypot
 
 /**
- * Floating Home Screen Budgerigar Overlay Service.
+ * Floating 3D OpenGL ES Home Screen Budgerigar Overlay Service.
  *
  * Interactions directly on the phone's home screen:
- * - Single tap: Chirp & head-bob (or wake gently from nap)
+ * - Single tap: Chirp & head-bob (or fly to other branch)
+ * - 5 rapid consecutive taps: Bird gets startled, flaps away, and hides cleanly for 5 minutes!
  * - Finger stroke/rub: Pet the bird (cheek fluff, blissful closed eyes, soft purr)
- * - Long-press & drag: Move the bird anywhere on the screen
- * - Double tap: Show/hide compact quick-care bar (Yem, Su, Şekerleme, Tip, Gizle)
+ * - Long-press & drag: Move the 3D bird anywhere on the screen
+ * - Double tap: Show/hide compact quick-care bar (Yem, Su, Uyut, Tip, X)
  */
 class BudgieOverlayService : Service() {
 
     private lateinit var windowManager: WindowManager
     private lateinit var repo: BudgieRepository
     private lateinit var soundEngine: BudgieSoundEngine
-    private val renderer = RealisticBudgieRenderer()
     private lateinit var behaviorEngine: BudgieBehaviorEngine
+    private lateinit var companionEngine: BudgieBehaviorEngine
 
     private var rootContainer: LinearLayout? = null
     private var quickBar: LinearLayout? = null
-    private var birdView: FloatingBudgieView? = null
+    private var birdContainer: FrameLayout? = null
+    private var glTextureView: BudgieGLTextureView? = null
     private var overlayWindowParams: WindowManager.LayoutParams? = null
+
+    private val snapshotRef = AtomicReference<BudgieGLTextureView.RenderSnapshot?>(null)
 
     private val handler = Handler(Looper.getMainLooper())
     private var lastFrameMs = SystemClock.uptimeMillis()
@@ -84,10 +87,40 @@ class BudgieOverlayService : Service() {
                 careState = care,
                 onRequestSpontaneousNap = { repo.startDayNap(15) }
             )
-            birdView?.updatePose(pose)
 
-            // Adaptive refresh rate: smooth 45fps awake, battery-saving 12fps when deeply sleeping
-            val delayMs = if (pose.sleepTuckAmount > 0.85f || pose.drowsiness > 0.9f) 80L else 22L
+            // Hide floating overlay window cleanly once the 5-tap fly-away animation exits screen,
+            // and automatically re-appear after 5 minutes!
+            val shouldHideWindow = pose.isHidden
+            rootContainer?.let { rc ->
+                val desiredVis = if (shouldHideWindow) View.GONE else View.VISIBLE
+                if (rc.visibility != desiredVis) {
+                    rc.visibility = desiredVis
+                    if (shouldHideWindow) {
+                        quickBar?.visibility = View.GONE
+                    }
+                }
+            }
+
+            val compApp = if (care.companionEnabled) repo.companionAppearance.value else null
+            val compPose = if (compApp != null) companionEngine.step(dtSec = dt, careState = care) else null
+
+            snapshotRef.set(
+                BudgieGLTextureView.RenderSnapshot(
+                    appearance = repo.appearance.value,
+                    pose = pose,
+                    companionAppearance = compApp,
+                    companionPose = compPose,
+                    drawPerch = true,
+                    drawProps = true,
+                    lowPowerFps = shouldHideWindow || pose.sleepTuckAmount > 0.85f
+                )
+            )
+
+            val delayMs = when {
+                shouldHideWindow -> 400L
+                pose.sleepTuckAmount > 0.85f || pose.drowsiness > 0.9f -> 75L
+                else -> 22L
+            }
             handler.postDelayed(this, delayMs)
         }
     }
@@ -97,15 +130,23 @@ class BudgieOverlayService : Service() {
         repo = BudgieRepository.getInstance(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         soundEngine = BudgieSoundEngine(this)
-        behaviorEngine = BudgieBehaviorEngine { soundType ->
-            val care = repo.careState.value
-            val isNight = BudgieSleepAndCareLogic.isNightSleepNow(care)
-            soundEngine.play(
-                type = soundType,
-                volume = care.soundVolume,
-                isNightQuiet = isNight && care.nightQuietMode
-            )
-        }
+
+        behaviorEngine = BudgieBehaviorEngine(
+            enableFiveTapFlyAway = true,
+            onSoundRequest = { soundType ->
+                val care = repo.careState.value
+                val isNight = BudgieSleepAndCareLogic.isNightSleepNow(care)
+                soundEngine.play(
+                    type = soundType,
+                    soundEnabled = care.soundEnabled,
+                    isNightQuiet = isNight && care.nightQuietMode
+                )
+            },
+            onFlyAwayTriggered = {
+                repo.hideBirdForMinutes(5)
+            }
+        )
+        companionEngine = BudgieBehaviorEngine(enableFiveTapFlyAway = false)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -140,7 +181,8 @@ class BudgieOverlayService : Service() {
                 "Ana Ekran Muhabbet Kuşu",
                 NotificationManager.IMPORTANCE_MIN
             ).apply {
-                description = "Yüzen muhabbet kuşunun ana ekranda canlı çalışmasını sağlar."
+                description = "Yüzen 3D muhabbet kuşunun ana ekranda canlı çalışmasını sağlar."
+                setShowBadge(false)
             }
             nm.createNotificationChannel(ch)
         }
@@ -162,6 +204,8 @@ class BudgieOverlayService : Service() {
             .setContentTitle("$birdName ana ekranınızda")
             .setContentText("Dokunun, okşayın veya çift dokunarak yem/su verin")
             .setOngoing(true)
+            .setSilent(true)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setContentIntent(openPi)
             .addAction(0, "Gizle", stopPi)
@@ -177,7 +221,7 @@ class BudgieOverlayService : Service() {
     private fun attachOverlayWindow() {
         val care = repo.careState.value
         val density = resources.displayMetrics.density
-        val baseSizePx = (176 * density * care.overlaySizeScale).toInt()
+        val baseSizePx = (188 * density * care.overlaySizeScale).toInt()
         lastScaleApplied = care.overlaySizeScale
 
         val container = LinearLayout(this).apply {
@@ -190,11 +234,18 @@ class BudgieOverlayService : Service() {
         }
         quickBar = menuBar
 
-        val view = FloatingBudgieView(this)
-        birdView = view
+        val glView = BudgieGLTextureView(this).apply {
+            stateProvider = { snapshotRef.get() ?: BudgieGLTextureView.RenderSnapshot(repo.appearance.value, BudgiePose()) }
+        }
+        glTextureView = glView
+
+        val touchWrapper = OverlayTouchFrame(this).apply {
+            addView(glView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        }
+        birdContainer = touchWrapper
 
         container.addView(menuBar)
-        container.addView(view, LinearLayout.LayoutParams(baseSizePx, (baseSizePx * 1.08f).toInt()))
+        container.addView(touchWrapper, LinearLayout.LayoutParams(baseSizePx, (baseSizePx * 1.08f).toInt()))
         rootContainer = container
 
         val params = WindowManager.LayoutParams(
@@ -213,12 +264,12 @@ class BudgieOverlayService : Service() {
     }
 
     private fun applyOverlaySize(scale: Float) {
-        val view = birdView ?: return
+        val box = birdContainer ?: return
         val container = rootContainer ?: return
         val params = overlayWindowParams ?: return
         val density = resources.displayMetrics.density
-        val px = (176 * density * scale).toInt()
-        view.layoutParams = LinearLayout.LayoutParams(px, (px * 1.08f).toInt())
+        val px = (188 * density * scale).toInt()
+        box.layoutParams = LinearLayout.LayoutParams(px, (px * 1.08f).toInt())
         runCatching { windowManager.updateViewLayout(container, params) }
     }
 
@@ -284,9 +335,11 @@ class BudgieOverlayService : Service() {
     override fun onDestroy() {
         running = false
         handler.removeCallbacksAndMessages(null)
+        glTextureView?.stopRenderThread()
         rootContainer?.let { runCatching { windowManager.removeView(it) } }
         rootContainer = null
-        birdView = null
+        birdContainer = null
+        glTextureView = null
         quickBar = null
         repo.setOverlayActive(false)
         soundEngine.release()
@@ -295,13 +348,7 @@ class BudgieOverlayService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    /**
-     * Custom transparent Canvas View supporting tap, double-tap, finger stroking (petting),
-     * and long-press dragging directly on the Android home screen.
-     */
-    private inner class FloatingBudgieView(context: Context) : View(context) {
-        private var currentPose: BudgiePose = BudgiePose()
-        private val drawBounds = RectF()
+    private inner class OverlayTouchFrame(context: Context) : FrameLayout(context) {
         private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
 
         private var downRawX = 0f
@@ -313,31 +360,13 @@ class BudgieOverlayService : Service() {
         private var strokeDistance = 0f
         private var isDragging = false
         private var isPetting = false
-        private var lastTapMs = 0L
+        private var lastDoubleTapCheckMs = 0L
 
         private val longPressRunnable = Runnable {
             if (!isPetting) {
                 isDragging = true
                 performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
             }
-        }
-
-        fun updatePose(pose: BudgiePose) {
-            currentPose = pose
-            invalidate()
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            drawBounds.set(0f, 0f, width.toFloat(), height.toFloat())
-            renderer.draw(
-                canvas = canvas,
-                bounds = drawBounds,
-                appearance = repo.appearance.value,
-                pose = currentPose,
-                drawPerch = true,
-                drawProps = true
-            )
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -355,7 +384,7 @@ class BudgieOverlayService : Service() {
                     strokeDistance = 0f
                     isDragging = false
                     isPetting = false
-                    handler.postDelayed(longPressRunnable, 340L)
+                    handler.postDelayed(longPressRunnable, 360L)
                     return true
                 }
 
@@ -374,7 +403,7 @@ class BudgieOverlayService : Service() {
                     lastTouchY = event.y
                     strokeDistance += stepDist
 
-                    if (strokeDistance > touchSlop * 1.4f) {
+                    if (strokeDistance > touchSlop * 1.5f) {
                         handler.removeCallbacks(longPressRunnable)
                         isPetting = true
                         behaviorEngine.onPetStroke(repo.careState.value)
@@ -392,31 +421,23 @@ class BudgieOverlayService : Service() {
                     } else if (event.actionMasked == MotionEvent.ACTION_UP) {
                         val now = SystemClock.uptimeMillis()
                         val care = repo.careState.value
-                        // Check if user tapped the hungry/thirsty bubble in top-left quadrant
-                        val tappedNeedBubble = (care.isHungry || care.isThirsty) &&
-                            event.x < width * 0.42f && event.y < height * 0.38f
 
-                        if (tappedNeedBubble) {
-                            if (care.isHungry) {
-                                repo.feedBird()
-                                behaviorEngine.triggerBehavior(BudgieBehavior.EAT_SEEDS, playSound = true)
-                            } else {
-                                repo.waterBird()
-                                behaviorEngine.triggerBehavior(BudgieBehavior.DRINK_WATER, playSound = true)
-                            }
-                            BudgieAppWidgetProvider.updateAllWidgets(context)
-                        } else if (now - lastTapMs < 320L) {
-                            // Double tap toggles compact quick-care bar
+                        // Every tap feeds the 5-rapid-tap fly-away detector!
+                        val wokeOrFlew = behaviorEngine.onTap(care)
+                        if (wokeOrFlew && BudgieSleepAndCareLogic.isDayNapActive(care)) {
+                            repo.wakeFromNap()
+                        }
+
+                        // Double-tap toggles quick care bar (unless bird just flew away on 5th tap)
+                        if (behaviorEngine.currentBehavior != BudgieBehavior.FLY_AWAY &&
+                            now - lastDoubleTapCheckMs < 320L
+                        ) {
                             quickBar?.let { bar ->
                                 bar.visibility = if (bar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
                             }
-                            lastTapMs = 0L
+                            lastDoubleTapCheckMs = 0L
                         } else {
-                            lastTapMs = now
-                            val woke = behaviorEngine.onTap(care)
-                            if (woke && BudgieSleepAndCareLogic.isDayNapActive(care)) {
-                                repo.wakeFromNap()
-                            }
+                            lastDoubleTapCheckMs = now
                         }
                     }
                     isDragging = false

@@ -3,6 +3,7 @@ package com.muhabbetkusum.app
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -27,8 +28,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
@@ -47,6 +46,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var repo: BudgieRepository
     private lateinit var soundEngine: BudgieSoundEngine
     private lateinit var behaviorEngine: BudgieBehaviorEngine
+    private lateinit var companionEngine: BudgieBehaviorEngine
     private var initialTabState = mutableIntStateOf(0)
 
     private val notifPermissionLauncher = registerForActivityResult(
@@ -55,21 +55,25 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        volumeControlStream = android.media.AudioManager.STREAM_MUSIC
+        volumeControlStream = AudioManager.STREAM_MUSIC
         enableEdgeToEdge()
 
         repo = BudgieRepository.getInstance(this)
         repo.refreshVitals()
         soundEngine = BudgieSoundEngine(this)
-        behaviorEngine = BudgieBehaviorEngine { soundType ->
-            val care = repo.careState.value
-            val isNight = behaviorEngine.forceNightPreview || BudgieSleepAndCareLogic.isNightSleepNow(care)
-            soundEngine.play(
-                type = soundType,
-                volume = care.soundVolume,
-                isNightQuiet = isNight && care.nightQuietMode
-            )
-        }
+        behaviorEngine = BudgieBehaviorEngine(
+            enableFiveTapFlyAway = false,
+            onSoundRequest = { soundType ->
+                val care = repo.careState.value
+                val isNight = behaviorEngine.forceNightPreview || BudgieSleepAndCareLogic.isNightSleepNow(care)
+                soundEngine.play(
+                    type = soundType,
+                    soundEnabled = care.soundEnabled,
+                    isNightQuiet = isNight && care.nightQuietMode
+                )
+            }
+        )
+        companionEngine = BudgieBehaviorEngine(enableFiveTapFlyAway = false)
 
         handleIntent(intent)
         requestNotificationPermissionIfNeeded()
@@ -79,6 +83,7 @@ class MainActivity : ComponentActivity() {
                 MainAppContent(
                     repo = repo,
                     behaviorEngine = behaviorEngine,
+                    companionEngine = companionEngine,
                     selectedTab = initialTabState.intValue,
                     onTabSelected = { initialTabState.intValue = it },
                     onRefreshWidgets = { BudgieAppWidgetProvider.updateAllWidgets(this) }
@@ -94,6 +99,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        volumeControlStream = AudioManager.STREAM_MUSIC
         repo.refreshVitals()
     }
 
@@ -144,11 +150,13 @@ private fun MuhabbetKusumTheme(content: @Composable () -> Unit) {
 private fun MainAppContent(
     repo: BudgieRepository,
     behaviorEngine: BudgieBehaviorEngine,
+    companionEngine: BudgieBehaviorEngine,
     selectedTab: Int,
     onTabSelected: (Int) -> Unit,
     onRefreshWidgets: () -> Unit
 ) {
     val appearance by repo.appearance.collectAsState()
+    val companionAppearance by repo.companionAppearance.collectAsState()
     val careState by repo.careState.collectAsState()
     val overlayActive by repo.overlayActive.collectAsState()
 
@@ -185,8 +193,10 @@ private fun MainAppContent(
             when (selectedTab) {
                 0 -> HomeBudgieScreen(
                     appearance = appearance,
+                    companionAppearance = if (careState.companionEnabled) companionAppearance else null,
                     careState = careState,
                     behaviorEngine = behaviorEngine,
+                    companionEngine = companionEngine,
                     onTapBird = {
                         val woke = behaviorEngine.onTap(careState)
                         if (woke && BudgieSleepAndCareLogic.isDayNapActive(careState)) {
@@ -230,9 +240,18 @@ private fun MainAppContent(
 
                 1 -> AppearanceScreen(
                     appearance = appearance,
+                    companionAppearance = companionAppearance,
                     careState = careState,
                     onAppearanceChange = { next ->
                         repo.updateAppearance(next)
+                        onRefreshWidgets()
+                    },
+                    onCompanionAppearanceChange = { next ->
+                        repo.updateCompanionAppearance(next)
+                        onRefreshWidgets()
+                    },
+                    onToggleCompanion = { enabled ->
+                        repo.updateCareState { it.copy(companionEnabled = enabled) }
                         onRefreshWidgets()
                     }
                 )
@@ -243,6 +262,9 @@ private fun MainAppContent(
                     onUpdateCare = { transform ->
                         repo.updateCareState(transform)
                         onRefreshWidgets()
+                    },
+                    onRecallFloatingBird = {
+                        repo.recallBirdNow()
                     }
                 )
             }

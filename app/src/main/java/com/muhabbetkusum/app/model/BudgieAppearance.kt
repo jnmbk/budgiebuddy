@@ -37,6 +37,20 @@ enum class ThroatSpotStyle {
     CLASSIC, SUBTLE, NONE
 }
 
+/**
+ * Realistic budgerigar body proportions (from slender wild Australian type to fluffy English Show Jumbo).
+ */
+enum class BodyBuild(
+    val displayName: String,
+    val bodyWidthScale: Float,
+    val chestDepthScale: Float,
+    val headScale: Float
+) {
+    SLIM("İnce / Doğal", 0.86f, 0.88f, 0.94f),
+    CLASSIC("Orta / Klasik", 1.00f, 1.00f, 1.00f),
+    JUMBO("İri / Jumbo", 1.16f, 1.14f, 1.10f)
+}
+
 enum class MutationCategory(val displayName: String) {
     ALL("Tümü"),
     GREEN("Yeşil"),
@@ -52,7 +66,7 @@ data class ColorSwatch(
 )
 
 /**
- * Independent 5-zone color configuration for a budgerigar plus pattern, cere, eye and cheek details.
+ * Independent 5-zone color configuration for a budgerigar plus pattern, body build, cere, eye and cheek details.
  */
 data class BudgieAppearance(
     val presetId: String = "light_green",
@@ -65,7 +79,8 @@ data class BudgieAppearance(
     val wingPattern: WingPattern = WingPattern.NORMAL,
     val cereType: CereType = CereType.MALE_BLUE,
     val eyeType: EyeType = EyeType.NATURAL_IRIS,
-    val throatSpots: ThroatSpotStyle = ThroatSpotStyle.CLASSIC
+    val throatSpots: ThroatSpotStyle = ThroatSpotStyle.CLASSIC,
+    val bodyBuild: BodyBuild = BodyBuild.SLIM
 )
 
 data class BudgieMutationPreset(

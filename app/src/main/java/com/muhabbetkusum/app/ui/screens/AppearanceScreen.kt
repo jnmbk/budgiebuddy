@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.muhabbetkusum.app.engine.BudgieBehaviorEngine
+import com.muhabbetkusum.app.model.BodyBuild
 import com.muhabbetkusum.app.model.BudgieAppearance
 import com.muhabbetkusum.app.model.BudgieCareState
 import com.muhabbetkusum.app.model.BudgieCatalog
@@ -61,17 +63,31 @@ import com.muhabbetkusum.app.model.WingPattern
 import com.muhabbetkusum.app.ui.components.InteractiveBudgieStage
 
 /**
- * Intentionally clean, uncluttered Appearance Selection Screen ("Tipini Seç"):
- * - Live animated realistic preview pinned at the top
- * - Just 2 simple tabs: "Hazır Türler" (22 authentic presets) and "Kendi Rengini Seç" (5 simple color rows)
+ * Simple, clean 3D Appearance Picker ("Tipini Seç"):
+ * - Live 3D animated preview pinned at top
+ * - Simple 1-row Body Build selector (İnce / Orta / İri Jumbo) + optional 2nd Friend switcher
+ * - Just 2 tabs: "Hazır Türler" and "Kendi Rengini Seç"
  */
 @Composable
 fun AppearanceScreen(
     appearance: BudgieAppearance,
+    companionAppearance: BudgieAppearance,
     careState: BudgieCareState,
-    onAppearanceChange: (BudgieAppearance) -> Unit
+    onAppearanceChange: (BudgieAppearance) -> Unit,
+    onCompanionAppearanceChange: (BudgieAppearance) -> Unit,
+    onToggleCompanion: (Boolean) -> Unit
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Hazır Türler, 1 = Kendi Rengini Seç
+    var editingBirdIndex by remember { mutableIntStateOf(0) } // 0 = 1. Kuş, 1 = 2. Kuş (Arkadaş)
+    if (!careState.companionEnabled && editingBirdIndex != 0) {
+        editingBirdIndex = 0
+    }
+
+    val activeAppearance = if (editingBirdIndex == 0) appearance else companionAppearance
+    val applyChange: (BudgieAppearance) -> Unit = { updated ->
+        if (editingBirdIndex == 0) onAppearanceChange(updated) else onCompanionAppearanceChange(updated)
+    }
+
+    var selectedTab by remember { mutableIntStateOf(0) }
     var selectedCategory by remember { mutableStateOf(MutationCategory.ALL) }
     val previewEngine = remember { BudgieBehaviorEngine() }
 
@@ -79,9 +95,9 @@ fun AppearanceScreen(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Simple title + 1-tap Randomize button
+        // Header + 2nd friend quick toggle + Randomize
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -92,35 +108,82 @@ fun AppearanceScreen(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
-            TextButton(onClick = { onAppearanceChange(BudgieCatalog.randomRealistic()) }) {
-                Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Rastgele")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { onToggleCompanion(!careState.companionEnabled) }) {
+                    Icon(Icons.Rounded.GroupAdd, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text(if (careState.companionEnabled) "2 Kuş" else "+ Arkadaş")
+                }
+                TextButton(onClick = {
+                    applyChange(BudgieCatalog.randomRealistic().copy(bodyBuild = activeAppearance.bodyBuild))
+                }) {
+                    Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text("Rastgele")
+                }
             }
         }
 
-        // Compact Live Animated Bird Preview Card
+        // If 2nd companion bird is enabled, simple 1. Kuş / 2. Kuş selector
+        if (careState.companionEnabled) {
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                SegmentedButton(
+                    selected = editingBirdIndex == 0,
+                    onClick = { editingBirdIndex = 0 },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+                ) {
+                    Text("1. Kuş (${careState.name})")
+                }
+                SegmentedButton(
+                    selected = editingBirdIndex == 1,
+                    onClick = { editingBirdIndex = 1 },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                ) {
+                    Text("2. Kuş (Arkadaş)")
+                }
+            }
+        }
+
+        // Live 3D Animated Preview Card
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(190.dp),
+                .height(185.dp),
             shape = RoundedCornerShape(24.dp),
             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(listOf(Color(0xFFE3F3FA), Color(0xFFF3FAF3)))
-                    )
+                    .background(Brush.verticalGradient(listOf(Color(0xFFE3F3FA), Color(0xFFF3FAF3))))
             ) {
                 InteractiveBudgieStage(
-                    appearance = appearance,
+                    appearance = activeAppearance,
                     careState = careState.copy(hunger = 1f, thirst = 1f),
                     behaviorEngine = previewEngine,
                     drawPerch = true,
                     drawProps = false,
                     onTapBird = { previewEngine.onTap(careState) }
+                )
+            }
+        }
+
+        // Simple 1-row Body Build selector (İnce / Orta / İri Jumbo)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "Vücut:",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            BodyBuild.entries.forEach { build ->
+                FilterChip(
+                    selected = activeAppearance.bodyBuild == build,
+                    onClick = { applyChange(activeAppearance.copy(bodyBuild = build)) },
+                    label = { Text(build.displayName, style = MaterialTheme.typography.labelSmall) }
                 )
             }
         }
@@ -145,15 +208,17 @@ fun AppearanceScreen(
 
         if (selectedTab == 0) {
             PresetsTabContent(
-                currentAppearance = appearance,
+                currentAppearance = activeAppearance,
                 selectedCategory = selectedCategory,
                 onSelectCategory = { selectedCategory = it },
-                onSelectPreset = { onAppearanceChange(it.appearance) }
+                onSelectPreset = { preset ->
+                    applyChange(preset.appearance.copy(bodyBuild = activeAppearance.bodyBuild))
+                }
             )
         } else {
             CustomFiveZoneTabContent(
-                appearance = appearance,
-                onChange = onAppearanceChange
+                appearance = activeAppearance,
+                onChange = applyChange
             )
         }
     }
@@ -175,10 +240,7 @@ private fun PresetsTabContent(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Simple category chips
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(MutationCategory.entries) { cat ->
                 FilterChip(
                     selected = selectedCategory == cat,
@@ -188,7 +250,6 @@ private fun PresetsTabContent(
             }
         }
 
-        // Clean 2-column preset cards
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -239,7 +300,6 @@ private fun PresetCard(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // 4-dot authentic plumage palette preview (Head, Upper, Lower, Wing)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -273,15 +333,6 @@ private fun PresetCard(
     }
 }
 
-/**
- * Simple 5-Zone Independent Color Picker:
- * 1. Kafa / Yüz
- * 2. Üst Gövde / Sırt
- * 3. Alt Gövde / Karın
- * 4. Kanatlar (+ 1-row simple pattern selector)
- * 5. Kuyruk
- * Plus compact optional Cere (Erkek/Dişi/Genç) & Eye row.
- */
 @Composable
 private fun CustomFiveZoneTabContent(
     appearance: BudgieAppearance,
@@ -355,7 +406,6 @@ private fun CustomFiveZoneTabContent(
             )
         }
         item {
-            // Compact single-card optional details (Gaga Üstü / Cinsiyet & Göz)
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)

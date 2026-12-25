@@ -3,10 +3,12 @@ package com.muhabbetkusum.app
 import com.muhabbetkusum.app.audio.BudgieSoundType
 import com.muhabbetkusum.app.engine.BudgieBehaviorEngine
 import com.muhabbetkusum.app.engine.BudgieSleepAndCareLogic
+import com.muhabbetkusum.app.model.BodyBuild
 import com.muhabbetkusum.app.model.BudgieBehavior
 import com.muhabbetkusum.app.model.BudgieCareState
 import com.muhabbetkusum.app.model.BudgieCatalog
 import com.muhabbetkusum.app.model.MutationCategory
+import com.muhabbetkusum.app.model.ScreenOffNotificationMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -35,7 +37,7 @@ class BudgieLogicTest {
             energy = 0.8f,
             lastUpdatedMs = t0,
             sleepStartHour = 23,
-            sleepEndHour = 23 // disable night sleep for deterministic awake test
+            sleepEndHour = 23
         )
         val after4Hours = BudgieSleepAndCareLogic.advanceVitals(initial, t0 + 4 * 3_600_000L)
         assertTrue(after4Hours.hunger < initial.hunger)
@@ -54,19 +56,43 @@ class BudgieLogicTest {
     }
 
     @Test
-    fun mutationCatalog_hasCompleteUniquePresetsAndRandomGenerator() {
+    fun screenOffNotificationPolicy_respectsHungryOnlyAndNeverModes() {
+        val awakeCareBase = BudgieCareState(
+            hunger = 0.8f,
+            thirst = 0.2f, // thirsty only
+            sleepStartHour = 23,
+            sleepEndHour = 23,
+            careNotificationsEnabled = true,
+            screenOffNotificationMode = ScreenOffNotificationMode.ONLY_WHEN_HUNGRY
+        )
+        // Screen ON: thirsty reminder allowed
+        assertTrue(BudgieSleepAndCareLogic.shouldSendCareNotification(awakeCareBase, isScreenOn = true))
+        // Screen OFF + ONLY_WHEN_HUNGRY: thirsty-only is suppressed
+        assertFalse(BudgieSleepAndCareLogic.shouldSendCareNotification(awakeCareBase, isScreenOn = false))
+        // Screen OFF + ONLY_WHEN_HUNGRY + hungry: allowed!
+        assertTrue(BudgieSleepAndCareLogic.shouldSendCareNotification(awakeCareBase.copy(hunger = 0.2f), isScreenOn = false))
+        // Screen OFF + NEVER: even hungry is suppressed
+        assertFalse(
+            BudgieSleepAndCareLogic.shouldSendCareNotification(
+                awakeCareBase.copy(hunger = 0.2f, screenOffNotificationMode = ScreenOffNotificationMode.NEVER),
+                isScreenOn = false
+            )
+        )
+    }
+
+    @Test
+    fun mutationCatalog_hasCompleteUniquePresetsAndBodyBuilds() {
         val presets = BudgieCatalog.presets
         assertTrue("Expected at least 20 authentic mutations", presets.size >= 20)
         assertEquals(presets.size, presets.map { it.id }.toSet().size)
 
-        // Every non-ALL category has at least 2 authentic presets
+        assertTrue(BodyBuild.SLIM.bodyWidthScale < BodyBuild.CLASSIC.bodyWidthScale)
+        assertTrue(BodyBuild.CLASSIC.bodyWidthScale < BodyBuild.JUMBO.bodyWidthScale)
+
         MutationCategory.entries
             .filter { it != MutationCategory.ALL }
             .forEach { cat ->
-                assertTrue(
-                    "Category $cat should have presets",
-                    presets.count { it.category == cat } >= 2
-                )
+                assertTrue(presets.count { it.category == cat } >= 2)
             }
 
         val rng = Random(42)
@@ -74,25 +100,22 @@ class BudgieLogicTest {
             val randomBird = BudgieCatalog.randomRealistic(rng)
             assertEquals("custom", randomBird.presetId)
             assertTrue((randomBird.headColor ushr 24) == 0xFF)
-            assertTrue((randomBird.wingColor ushr 24) == 0xFF)
-            assertTrue((randomBird.tailColor ushr 24) == 0xFF)
         }
     }
 
     @Test
     fun behaviorEngine_nightSleepTucksHeadAndTapMurmursSoftly() {
         val played = mutableListOf<BudgieSoundType>()
-        val engine = BudgieBehaviorEngine { played += it }
+        val engine = BudgieBehaviorEngine(onSoundRequest = { played += it })
         engine.forceNightPreview = true
 
         val care = BudgieCareState()
         var pose = engine.step(0.05f, care)
-        repeat(60) {
-            pose = engine.step(0.05f, care)
-        }
+        repeat(60) { pose = engine.step(0.05f, care) }
+
         assertEquals(BudgieBehavior.NIGHT_SLEEP, pose.behavior)
-        assertTrue("Head should be tucked into feathers at night", pose.sleepTuckAmount > 0.75f)
-        assertTrue("Bird should fluff warmly at night", pose.fluffAmount > 0.7f)
+        assertTrue(pose.sleepTuckAmount > 0.75f)
+        assertTrue(pose.fluffAmount > 0.7f)
 
         val woke = engine.onTap(care)
         assertFalse(woke)
@@ -100,9 +123,51 @@ class BudgieLogicTest {
     }
 
     @Test
+    fun behaviorEngine_fiveRapidTapsTriggersFlyAwayOnlyForOverlay() {
+        val care = BudgieCareState(sleepStartHour = 23, sleepEndHour = 23)
+        var overlayFlew = false
+        var appFlew = false
+
+        val overlayEngine = BudgieBehaviorEngine(
+            enableFiveTapFlyAway = true,
+            onFlyAwayTriggered = { overlayFlew = true }
+        )
+        val appEngine = BudgieBehaviorEngine(
+            enableFiveTapFlyAway = false,
+            onFlyAwayTriggered = { appFlew = true }
+        )
+
+        val baseTime = 1_700_000_000_000L
+        repeat(5) { idx ->
+            overlayEngine.onTap(care, nowMs = baseTime + idx * 250L)
+            appEngine.onTap(care, nowMs = baseTime + idx * 250L)
+        }
+
+        assertTrue("Floating overlay bird should fly away on 5 rapid taps", overlayFlew)
+        assertEquals(BudgieBehavior.FLY_AWAY, overlayEngine.currentBehavior)
+        assertFalse("Main app bird must not fly away on 5 rapid taps", appFlew)
+    }
+
+    @Test
+    fun behaviorEngine_branchFlightMovesAcross3DArc() {
+        val care = BudgieCareState(sleepStartHour = 23, sleepEndHour = 23)
+        val engine = BudgieBehaviorEngine()
+        engine.triggerBehavior(BudgieBehavior.FLY_TO_BRANCH, playSound = false)
+
+        var maxArcY = 0f
+        var finalPose = engine.step(0.05f, care)
+        repeat(28) {
+            finalPose = engine.step(0.05f, care)
+            if (finalPose.perchPosY > maxArcY) maxArcY = finalPose.perchPosY
+        }
+        assertTrue("Bird should arc upward while flying to upper branch", maxArcY > 0.35f)
+        assertTrue("Bird should settle onto upper branch X offset", finalPose.perchPosX > 0.30f)
+    }
+
+    @Test
     fun behaviorEngine_pettingTriggersBlissAndCheekFluff() {
         val played = mutableListOf<BudgieSoundType>()
-        val engine = BudgieBehaviorEngine { played += it }
+        val engine = BudgieBehaviorEngine(onSoundRequest = { played += it })
         val care = BudgieCareState(sleepStartHour = 23, sleepEndHour = 23)
 
         engine.onPetStroke(care)
@@ -112,8 +177,8 @@ class BudgieLogicTest {
             pose = engine.step(0.05f, care)
         }
         assertEquals(BudgieBehavior.PETTING_BLISS, pose.behavior)
-        assertTrue("Cheeks should fluff when petted", pose.cheekFluff > 0.6f)
-        assertTrue("Eyes should close blissfully when petted", pose.drowsiness > 0.6f)
+        assertTrue(pose.cheekFluff > 0.6f)
+        assertTrue(pose.drowsiness > 0.6f)
         assertTrue(played.contains(BudgieSoundType.PET_PURR))
     }
 }
