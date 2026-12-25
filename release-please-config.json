@@ -1,0 +1,24 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "simple",
+  "include-v-in-tag": true,
+  "include-component-in-tag": false,
+  "changelog-sections": [
+    { "type": "feat", "section": "Yeni Özellikler" },
+    { "type": "fix", "section": "Hata Düzeltmeleri" },
+    { "type": "perf", "section": "Performans İyileştirmeleri" },
+    { "type": "refactor", "section": "Kod İyileştirmeleri", "hidden": false },
+    { "type": "docs", "section": "Dokümantasyon", "hidden": false },
+    { "type": "chore", "section": "Bakım", "hidden": true },
+    { "type": "ci", "section": "CI/CD", "hidden": true },
+    { "type": "test", "section": "Testler", "hidden": true }
+  ],
+  "packages": {
+    ".": {
+      "changelog-path": "CHANGELOG.md",
+      "extra-files": [
+        "app/build.gradle.kts"
+      ]
+    }
+  }
+}

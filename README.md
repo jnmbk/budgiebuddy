@@ -21,3 +21,13 @@ gradle testDebugUnitTest assembleDebug
 ```
 
 Derlenen APK dosyası `app/build/outputs/apk/debug/app-debug.apk` yolunda oluşur.
+
+## Otomatik Yayınlama (Release Please)
+
+Bu repo **Release Please** + **GitHub Actions** ile otomatik sürümleme ve APK derleme yapacak şekilde yapılandırılmıştır:
+- `fix: ...` commit'i → yama sürümü (`1.0.1`)
+- `feat: ...` commit'i → yeni özellik sürümü (`1.1.0`)
+- `feat!: ...` commit'i → ana sürüm (`2.0.0`)
+
+`main` dalına Conventional Commit formatında değişiklik gönderildiğinde Release Please otomatik olarak bir **Release PR** açar (`CHANGELOG.md` ve `app/build.gradle.kts` sürümünü günceller). Bu PR birleştirildiğinde GitHub Actions yeni sürümü oluşturur, APK'yı derler ve `budgiebuddy-vX.Y.Z.apk` dosyasını otomatik olarak Release'e ekler.
+

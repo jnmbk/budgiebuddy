@@ -9,11 +9,17 @@ android {
     compileSdk = 35
 
     defaultConfig {
+        val appVersionName = "1.0.0" // x-release-please-version
+        val versionParts = appVersionName.split(".").map { it.toIntOrNull() ?: 0 }
+        val computedVersionCode = (versionParts.getOrElse(0) { 1 } * 10000) +
+            (versionParts.getOrElse(1) { 0 } * 100) +
+            versionParts.getOrElse(2) { 0 }
+
         applicationId = "com.muhabbetkusum.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = computedVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
