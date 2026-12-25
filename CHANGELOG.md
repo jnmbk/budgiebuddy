@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/jnmbk/budgiebuddy/compare/v1.1.0...v1.2.0) (2026-12-25)
+
+
+### Yeni Özellikler
+
+* real-time 3D OpenGL ES budgerigar engine, body builds, 2nd friend bird, branch flight, transparent widget, and overlay 5-tap hide ([e3e364c](https://github.com/jnmbk/budgiebuddy/commit/e3e364c5341d23aa8a229b0b028596d686a2aad3))
+
 ## [1.1.0](https://github.com/jnmbk/budgiebuddy/compare/v1.0.0...v1.1.0) (2026-12-25)
 
 
