@@ -9,7 +9,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        val appVersionName = "1.2.0" // x-release-please-version
+        val appVersionName = "1.3.0" // x-release-please-version
         val versionParts = appVersionName.split(".").map { it.toIntOrNull() ?: 0 }
         val computedVersionCode = (versionParts.getOrElse(0) { 1 } * 10000) +
             (versionParts.getOrElse(1) { 0 } * 100) +

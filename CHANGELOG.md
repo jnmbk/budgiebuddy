@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/jnmbk/budgiebuddy/compare/v1.2.0...v1.3.0) (2026-12-25)
+
+
+### Yeni Özellikler
+
+* integrate photorealistic 3D GLB budgerigar model with skeletal animation and multi-zone recoloring ([938530d](https://github.com/jnmbk/budgiebuddy/commit/938530d88a158b3c39c146cf803b3fef1ff2a1d6))
+
 ## [1.2.0](https://github.com/jnmbk/budgiebuddy/compare/v1.1.0...v1.2.0) (2026-12-25)
 
 
