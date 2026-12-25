@@ -116,7 +116,7 @@ class BudgieGLTextureView(context: Context) : TextureView(context), TextureView.
 
                 if (!EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) return
 
-                renderer.initGL()
+                renderer.initGL(context.applicationContext)
 
                 while (running) {
                     val frameStart = SystemClock.uptimeMillis()

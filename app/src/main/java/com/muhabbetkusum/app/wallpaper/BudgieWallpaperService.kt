@@ -179,7 +179,7 @@ class BudgieWallpaperService : WallpaperService() {
 
                     if (!EGL14.eglMakeCurrent(display, surface, surface, context)) return
 
-                    renderer.initGL()
+                    renderer.initGL(applicationContext)
                     var lastMs = SystemClock.uptimeMillis()
 
                     while (running) {

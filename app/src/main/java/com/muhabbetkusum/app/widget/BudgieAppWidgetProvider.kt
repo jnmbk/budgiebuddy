@@ -235,6 +235,7 @@ class BudgieAppWidgetProvider : AppWidgetProvider() {
             val compPose = if (compApp != null) pose.copy(headTiltDeg = -pose.headTiltDeg * 0.6f) else null
 
             val birdBitmap = BudgieGLOffscreenRenderer.renderSnapshotBitmap(
+                context = context,
                 width = 420,
                 height = 460,
                 appearance = appearance,

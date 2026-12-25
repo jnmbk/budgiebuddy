@@ -181,4 +181,34 @@ class BudgieLogicTest {
         assertTrue(pose.drowsiness > 0.6f)
         assertTrue(played.contains(BudgieSoundType.PET_PURR))
     }
+
+    @Test
+    fun glbAssetModel_hasValidBinaryHeaderBoundsAndTexture() {
+        val modelFile = java.io.File("src/main/assets/budgie_model.bm3d")
+        val texFile = java.io.File("src/main/assets/budgie_color.jpg")
+        assertTrue("Expected budgie_model.bm3d asset", modelFile.exists() && modelFile.length() > 100_000)
+        assertTrue("Expected budgie_color.jpg asset", texFile.exists() && texFile.length() > 50_000)
+
+        val bytes = modelFile.readBytes()
+        assertEquals("BM3D", String(bytes, 0, 4))
+        val hdr = java.nio.ByteBuffer.wrap(bytes, 4, 12).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val version = hdr.int
+        val vCount = hdr.int
+        val iCount = hdr.int
+        assertEquals(1, version)
+        assertTrue("Vertex count must fit GL_UNSIGNED_SHORT", vCount in 5_000..65_534)
+        assertTrue("Index count must be positive multiple of 3", iCount > 15_000 && iCount % 3 == 0)
+        assertEquals(16 + vCount * 80 + iCount * 2, bytes.size)
+
+        // Verify sample vertices have finite coordinates and valid zone/rig weights
+        val vBuf = java.nio.ByteBuffer.wrap(bytes, 16, vCount * 80).order(java.nio.ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+        for (i in 0 until vCount step 97) {
+            val base = i * 20
+            val x = vBuf.get(base)
+            val y = vBuf.get(base + 1)
+            val z = vBuf.get(base + 2)
+            assertTrue("Vertex position must be finite", x.isFinite() && y.isFinite() && z.isFinite())
+            assertTrue("Stub X should be removed (|x| <= 0.40)", kotlin.math.abs(x) <= 0.40f)
+        }
+    }
 }

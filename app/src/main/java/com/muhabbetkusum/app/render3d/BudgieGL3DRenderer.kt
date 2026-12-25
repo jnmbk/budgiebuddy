@@ -1,9 +1,12 @@
 package com.muhabbetkusum.app.render3d
 
+import android.content.Context
 import android.graphics.Color
 import android.opengl.GLES20
 import android.opengl.Matrix
+import android.util.Log
 import com.muhabbetkusum.app.model.BudgieAppearance
+import com.muhabbetkusum.app.model.BudgieBehavior
 import com.muhabbetkusum.app.model.BudgiePose
 import com.muhabbetkusum.app.model.EyeType
 import com.muhabbetkusum.app.model.ThroatSpotStyle
@@ -16,23 +19,29 @@ import kotlin.math.abs
 import kotlin.math.sin
 
 /**
- * Real-time OpenGL ES 2.0 3D PBR/Anisotropic Feather Budgerigar Renderer.
+ * Real-time OpenGL ES 2.0 3D Budgerigar Renderer.
  *
- * Features:
- * - True 3D perspective camera with real depth buffering (GL_DEPTH_TEST)
- * - Per-pixel anisotropic feather-barb normal perturbation & scalloped wing feather normal relief
- * - 3-point volumetric lighting (warm sun key + cool sky hemisphere + subsurface feather wrap + Fresnel rim glow)
- * - Authentic slanted curved undulating 3D skull/nape stripes (NO vertical lines!)
- * - 3 BodyBuild presets (SLIM / CLASSIC / JUMBO) with sleek slender wild-budgie default
- * - Smooth 3D head/neck/wing/beak/eye/foot articulation across all 15 researched budgerigar behaviors
- * - Premultiplied alpha output for razor-sharp transparent WindowManager overlays & Compose cards
+ * Uses the user's photorealistic sculpted 3D GLB budgerigar asset (`budgie_model.bm3d` +
+ * `budgie_color.jpg`, 21.5k triangles, GPU VBOs + mipmapped 1024px feather texture) with:
+ * - Smooth GPU vertex skinning across Neck/Head, Left/Right Wings, Tail, Right Foot, and BodyBuild
+ * - Photorealistic 5-zone + 7-wing-pattern + Cere/Cheek/Eye pigment recoloring preserving 100%
+ *   of original sculpted feather shading, crown/nape stripes, and scalloped covert markings
+ * - Dynamic eye-pinning iris, glossy cornea catchlight, and blinking/drowsy feathered eyelids
+ * - 3D natural wooden branches (main + upper flight branch), leaves, ceramic seed/water bowls,
+ *   floating love orbs, and optional 2nd companion friend budgerigar
+ * - Graceful fallback to procedural 3D meshes if assets are unavailable
  */
 class BudgieGL3DRenderer {
 
+    // Procedural / Props shader program
     private var program = 0
     private var bgProgram = 0
 
-    // Attribute & uniform handles
+    // Photorealistic GLB Skinned Textured shader program
+    private var glbProgram = 0
+    private val assetModel = BudgieAssetModel()
+
+    // Procedural shader handles
     private var aPos = 0
     private var aNormal = 0
     private var aUv = 0
@@ -53,6 +62,48 @@ class BudgieGL3DRenderer {
     private var uTime = 0
     private var uNightMix = 0
 
+    // GLB Skinned shader handles
+    private var glbAPos = 0
+    private var glbANormal = 0
+    private var glbAUv = 0
+    private var glbAZoneA = 0
+    private var glbAZoneB = 0
+    private var glbARig = 0
+
+    private var glbUMvp = 0
+    private var glbUModel = 0
+    private var glbUNormalMat = 0
+    private var glbUCameraPos = 0
+    private var glbUTexture = 0
+    private var glbUHeadRot = 0
+    private var glbUHeadTrans = 0
+    private var glbUWingLRot = 0
+    private var glbUWingRRot = 0
+    private var glbUTailRot = 0
+    private var glbUBodyScale = 0
+    private var glbUHeadScale = 0
+    private var glbUFluff = 0
+    private var glbUCheekFluff = 0
+    private var glbUTailFan = 0
+    private var glbUOneFootTuck = 0
+    private var glbUWingStretch = 0
+
+    private var glbUHeadColor = 0
+    private var glbUUpperColor = 0
+    private var glbULowerColor = 0
+    private var glbUWingColor = 0
+    private var glbUTailColor = 0
+    private var glbUCheekColor = 0
+    private var glbUCereColor = 0
+    private var glbUMarkingColor = 0
+    private var glbUFootColor = 0
+    private var glbUWingPattern = 0
+    private var glbUEyeType = 0
+    private var glbUEyePin = 0
+    private var glbUEyeClose = 0
+    private var glbUThroatSpots = 0
+    private var glbUNightMix = 0
+
     // Background shader handles
     private var bgAPos = 0
     private var bgUTop = 0
@@ -62,7 +113,7 @@ class BudgieGL3DRenderer {
     private var bgUTime = 0
     private lateinit var fullScreenQuad: FloatBuffer
 
-    // 3D Meshes
+    // 3D Meshes (props + procedural fallback)
     private lateinit var torsoMesh: MeshData
     private lateinit var headMesh: MeshData
     private lateinit var upperBeakMesh: MeshData
@@ -86,14 +137,17 @@ class BudgieGL3DRenderer {
     private val tempMatrix = FloatArray(16)
     private val mvpMatrix = FloatArray(16)
     private val normalMat3 = FloatArray(9)
+    private val rotMat4 = FloatArray(16)
+    private val rotMat3 = FloatArray(9)
 
     private var initialized = false
     private var viewportW = 1
     private var viewportH = 1
 
-    fun initGL() {
+    fun initGL(context: Context? = null) {
         program = linkProgram(VERTEX_SHADER, FRAGMENT_SHADER)
         bgProgram = linkProgram(BG_VERTEX_SHADER, BG_FRAGMENT_SHADER)
+        glbProgram = linkProgram(GLB_VERTEX_SHADER, GLB_FRAGMENT_SHADER)
 
         aPos = GLES20.glGetAttribLocation(program, "aPos")
         aNormal = GLES20.glGetAttribLocation(program, "aNormal")
@@ -115,6 +169,48 @@ class BudgieGL3DRenderer {
         uTime = GLES20.glGetUniformLocation(program, "uTime")
         uNightMix = GLES20.glGetUniformLocation(program, "uNightMix")
 
+        // GLB skinned shader locations
+        glbAPos = GLES20.glGetAttribLocation(glbProgram, "aPos")
+        glbANormal = GLES20.glGetAttribLocation(glbProgram, "aNormal")
+        glbAUv = GLES20.glGetAttribLocation(glbProgram, "aUv")
+        glbAZoneA = GLES20.glGetAttribLocation(glbProgram, "aZoneA")
+        glbAZoneB = GLES20.glGetAttribLocation(glbProgram, "aZoneB")
+        glbARig = GLES20.glGetAttribLocation(glbProgram, "aRig")
+
+        glbUMvp = GLES20.glGetUniformLocation(glbProgram, "uMvp")
+        glbUModel = GLES20.glGetUniformLocation(glbProgram, "uModel")
+        glbUNormalMat = GLES20.glGetUniformLocation(glbProgram, "uNormalMat")
+        glbUCameraPos = GLES20.glGetUniformLocation(glbProgram, "uCameraPos")
+        glbUTexture = GLES20.glGetUniformLocation(glbProgram, "uTexture")
+        glbUHeadRot = GLES20.glGetUniformLocation(glbProgram, "uHeadRot")
+        glbUHeadTrans = GLES20.glGetUniformLocation(glbProgram, "uHeadTrans")
+        glbUWingLRot = GLES20.glGetUniformLocation(glbProgram, "uWingLRot")
+        glbUWingRRot = GLES20.glGetUniformLocation(glbProgram, "uWingRRot")
+        glbUTailRot = GLES20.glGetUniformLocation(glbProgram, "uTailRot")
+        glbUBodyScale = GLES20.glGetUniformLocation(glbProgram, "uBodyScale")
+        glbUHeadScale = GLES20.glGetUniformLocation(glbProgram, "uHeadScale")
+        glbUFluff = GLES20.glGetUniformLocation(glbProgram, "uFluff")
+        glbUCheekFluff = GLES20.glGetUniformLocation(glbProgram, "uCheekFluff")
+        glbUTailFan = GLES20.glGetUniformLocation(glbProgram, "uTailFan")
+        glbUOneFootTuck = GLES20.glGetUniformLocation(glbProgram, "uOneFootTuck")
+        glbUWingStretch = GLES20.glGetUniformLocation(glbProgram, "uWingStretch")
+
+        glbUHeadColor = GLES20.glGetUniformLocation(glbProgram, "uHeadColor")
+        glbUUpperColor = GLES20.glGetUniformLocation(glbProgram, "uUpperColor")
+        glbULowerColor = GLES20.glGetUniformLocation(glbProgram, "uLowerColor")
+        glbUWingColor = GLES20.glGetUniformLocation(glbProgram, "uWingColor")
+        glbUTailColor = GLES20.glGetUniformLocation(glbProgram, "uTailColor")
+        glbUCheekColor = GLES20.glGetUniformLocation(glbProgram, "uCheekColor")
+        glbUCereColor = GLES20.glGetUniformLocation(glbProgram, "uCereColor")
+        glbUMarkingColor = GLES20.glGetUniformLocation(glbProgram, "uMarkingColor")
+        glbUFootColor = GLES20.glGetUniformLocation(glbProgram, "uFootColor")
+        glbUWingPattern = GLES20.glGetUniformLocation(glbProgram, "uWingPattern")
+        glbUEyeType = GLES20.glGetUniformLocation(glbProgram, "uEyeType")
+        glbUEyePin = GLES20.glGetUniformLocation(glbProgram, "uEyePin")
+        glbUEyeClose = GLES20.glGetUniformLocation(glbProgram, "uEyeClose")
+        glbUThroatSpots = GLES20.glGetUniformLocation(glbProgram, "uThroatSpots")
+        glbUNightMix = GLES20.glGetUniformLocation(glbProgram, "uNightMix")
+
         bgAPos = GLES20.glGetAttribLocation(bgProgram, "aPos")
         bgUTop = GLES20.glGetUniformLocation(bgProgram, "uTop")
         bgUMid = GLES20.glGetUniformLocation(bgProgram, "uMid")
@@ -126,18 +222,26 @@ class BudgieGL3DRenderer {
         fullScreenQuad = ByteBuffer.allocateDirect(quad.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
         fullScreenQuad.put(quad).position(0)
 
-        torsoMesh = BudgieMesh3D.createTorsoAndNeckMesh()
-        headMesh = BudgieMesh3D.createHeadMesh()
-        upperBeakMesh = BudgieMesh3D.createUpperBeakMesh()
-        lowerBeakMesh = BudgieMesh3D.createLowerBeakMesh()
-        cereMesh = BudgieMesh3D.createCereMesh()
-        sphereMesh = BudgieMesh3D.createSphereMesh(18, 22, 1f)
-        leftWingMesh = BudgieMesh3D.createWingMesh(+1f)
-        rightWingMesh = BudgieMesh3D.createWingMesh(-1f)
-        tailMesh = BudgieMesh3D.createTailMesh()
+        // Load real photorealistic 3D GLB model if Context is provided
+        if (context != null) {
+            assetModel.loadGL(context)
+        }
+
+        // Always create prop meshes (3D branches, bowls, leaves/hearts); create bird fallback only if needed
         perchMesh = BudgieMesh3D.createPerchMesh()
-        toeMesh = BudgieMesh3D.createCurvedToeMesh()
         bowlMesh = BudgieMesh3D.createBowlMesh()
+        sphereMesh = BudgieMesh3D.createSphereMesh(18, 22, 1f)
+        if (!assetModel.isLoaded) {
+            torsoMesh = BudgieMesh3D.createTorsoAndNeckMesh()
+            headMesh = BudgieMesh3D.createHeadMesh()
+            upperBeakMesh = BudgieMesh3D.createUpperBeakMesh()
+            lowerBeakMesh = BudgieMesh3D.createLowerBeakMesh()
+            cereMesh = BudgieMesh3D.createCereMesh()
+            leftWingMesh = BudgieMesh3D.createWingMesh(+1f)
+            rightWingMesh = BudgieMesh3D.createWingMesh(-1f)
+            tailMesh = BudgieMesh3D.createTailMesh()
+            toeMesh = BudgieMesh3D.createCurvedToeMesh()
+        }
 
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         GLES20.glDepthFunc(GLES20.GL_LEQUAL)
@@ -178,17 +282,17 @@ class BudgieGL3DRenderer {
 
         val hasCompanion = companionAppearance != null && companionPose != null
         val aspect = viewportW.toFloat() / viewportH.toFloat()
-        val baseDist = if (aspect < 0.72f) 4.25f else 3.65f
+        val baseDist = if (aspect < 0.72f) 4.10f else 3.55f
         val camDist = if (hasCompanion) baseDist * 1.18f else baseDist
         val camYawOrbit = sin(pose.timeSec * 0.28f) * 0.08f
-        val camX = -1.62f * (camDist / 3.65f) + camYawOrbit
-        val camY = 0.26f + verticalOffset
-        val camZ = 3.16f * (camDist / 3.65f)
+        val camX = -1.62f * (camDist / 3.55f) + camYawOrbit
+        val camY = 0.20f + verticalOffset
+        val camZ = 3.12f * (camDist / 3.55f)
 
         Matrix.setLookAtM(
             viewMatrix, 0,
             camX, camY, camZ,
-            if (hasCompanion) 0.08f else 0.06f, 0.02f + verticalOffset, -0.04f,
+            if (hasCompanion) 0.06f else 0.02f, -0.08f + verticalOffset, -0.06f,
             0f, 1f, 0f
         )
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
@@ -202,7 +306,7 @@ class BudgieGL3DRenderer {
         if (drawPerch) {
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, 0f, -0.58f, -0.02f)
-            Matrix.rotateM(modelMatrix, 0, -8f, 0f, 1f, 0f)
+            Matrix.rotateM(modelMatrix, 0, -6f, 0f, 1f, 0f)
             setColorUniform(uPrimaryColor, 0xFF8B6240.toInt())
             setColorUniform(uSecondaryColor, 0xFF4B311C.toInt())
             drawMesh(perchMesh, PART_WOOD)
@@ -222,7 +326,7 @@ class BudgieGL3DRenderer {
 
         // 2. Primary 3D Budgerigar
         if (!pose.isHidden) {
-            val baseOffsetX = if (hasCompanion) -0.32f else 0f
+            val baseOffsetX = if (hasCompanion) -0.34f else 0f
             drawSingleBudgie3D(
                 appearance = appearance,
                 pose = pose,
@@ -230,7 +334,10 @@ class BudgieGL3DRenderer {
                 worldOffsetY = pose.perchPosY,
                 worldOffsetZ = pose.perchPosZ,
                 facingYawDeg = if (hasCompanion) 10f else 0f,
-                drawProps = drawProps
+                drawProps = drawProps,
+                camX = camX,
+                camY = camY,
+                camZ = camZ
             )
         }
 
@@ -242,8 +349,11 @@ class BudgieGL3DRenderer {
                 worldOffsetX = 0.36f + companionPose.perchPosX * 0.65f,
                 worldOffsetY = companionPose.perchPosY * 0.65f,
                 worldOffsetZ = -0.05f + companionPose.perchPosZ * 0.65f,
-                facingYawDeg = -26f,
-                drawProps = false
+                facingYawDeg = -28f,
+                drawProps = false,
+                camX = camX,
+                camY = camY,
+                camZ = camZ
             )
         }
     }
@@ -255,20 +365,11 @@ class BudgieGL3DRenderer {
         worldOffsetY: Float,
         worldOffsetZ: Float,
         facingYawDeg: Float,
-        drawProps: Boolean
+        drawProps: Boolean,
+        camX: Float,
+        camY: Float,
+        camZ: Float
     ) {
-        GLES20.glUniform1i(uWingPattern, appearance.wingPattern.ordinal)
-        GLES20.glUniform1i(uEyeType, appearance.eyeType.ordinal)
-        GLES20.glUniform1f(uEyePin, pose.eyePinAmount)
-        GLES20.glUniform1i(
-            uThroatSpots,
-            when (appearance.throatSpots) {
-                ThroatSpotStyle.CLASSIC -> 2
-                ThroatSpotStyle.SUBTLE -> 1
-                ThroatSpotStyle.NONE -> 0
-            }
-        )
-
         val markingColor = when (appearance.wingPattern) {
             WingPattern.NORMAL -> 0xFF181B1F.toInt()
             WingPattern.OPALINE -> shadeColor(appearance.upperBodyColor, 0.36f)
@@ -278,12 +379,11 @@ class BudgieGL3DRenderer {
             WingPattern.CLEARWING -> 0xFFCED4DA.toInt()
             WingPattern.PIED -> 0xFF22262B.toInt()
         }
-        setColorUniform(uMarkingColor, markingColor)
 
         val build = appearance.bodyBuild
-        val breathX = 1f + sin(pose.breathPhase) * 0.016f + pose.fluffAmount * 0.11f
-        val breathY = 1f + sin(pose.breathPhase) * 0.012f + pose.fluffAmount * 0.055f
-        val breathZ = 1f + sin(pose.breathPhase) * 0.018f + pose.fluffAmount * 0.12f
+        val breathX = 1f + sin(pose.breathPhase) * 0.015f + pose.fluffAmount * 0.08f
+        val breathY = 1f + sin(pose.breathPhase) * 0.010f + pose.fluffAmount * 0.04f
+        val breathZ = 1f + sin(pose.breathPhase) * 0.016f + pose.fluffAmount * 0.09f
 
         val shudderX = pose.shudderOffsetX * 0.024f
 
@@ -295,22 +395,244 @@ class BudgieGL3DRenderer {
                 if (cycle < 0.52f) 26f * sin((cycle / 0.52f) * PI.toFloat()) * pose.drinkProgress
                 else -12f * sin(((cycle - 0.52f) / 0.48f) * PI.toFloat()) * pose.drinkProgress
             }
-            pose.behavior == com.muhabbetkusum.app.model.BudgieBehavior.FLY_TO_BRANCH ||
-                pose.behavior == com.muhabbetkusum.app.model.BudgieBehavior.FLY_AWAY -> 22f
+            pose.behavior == BudgieBehavior.FLY_TO_BRANCH ||
+                pose.behavior == BudgieBehavior.FLY_AWAY -> 22f
             else -> 0f
         }
 
-        // Root pivot at bird's perch contact in 3D space
+        // Root pivot at bird's perch contact in 3D space (matches GLB grip center y = -0.52)
         Matrix.setIdentityM(rootMatrix, 0)
-        Matrix.translateM(rootMatrix, 0, worldOffsetX + shudderX, worldOffsetY - 0.56f, worldOffsetZ)
+        Matrix.translateM(rootMatrix, 0, worldOffsetX + shudderX, worldOffsetY - 0.52f, worldOffsetZ)
         Matrix.rotateM(rootMatrix, 0, facingYawDeg, 0f, 1f, 0f)
         Matrix.rotateM(rootMatrix, 0, bodyPitch, 1f, 0f, 0f)
-        Matrix.translateM(rootMatrix, 0, 0f, 0.56f, 0f)
+        Matrix.translateM(rootMatrix, 0, 0f, 0.52f, 0f)
 
-        // Feet relative to bird root
+        if (assetModel.isLoaded && glbProgram != 0) {
+            drawGlbBudgie3D(
+                appearance = appearance,
+                pose = pose,
+                markingColor = markingColor,
+                breathX = breathX,
+                breathY = breathY,
+                breathZ = breathZ,
+                camX = camX,
+                camY = camY,
+                camZ = camZ
+            )
+        } else {
+            drawProceduralBudgie3D(appearance, pose, markingColor, breathX, breathY, breathZ)
+        }
+
+        // Restore procedural shader for 3D bowls & floating love orbs
+        if (drawProps) {
+            GLES20.glUseProgram(program)
+            GLES20.glUniform3f(uCameraPos, camX, camY, camZ)
+            GLES20.glUniform1f(uTime, pose.timeSec)
+            GLES20.glUniform1f(uNightMix, if (pose.isNightAmbiance) 1f else 0f)
+
+            if (pose.eatProgress > 0.04f) {
+                drawPropBowl3D(isWater = false, progress = pose.eatProgress, timeSec = pose.timeSec)
+            }
+            if (pose.drinkProgress > 0.04f) {
+                drawPropBowl3D(isWater = true, progress = pose.drinkProgress, timeSec = pose.timeSec)
+            }
+            if (pose.pettingIntensity > 0.08f) {
+                drawFloatingLoveOrbs3D(pose)
+            }
+        }
+    }
+
+    /**
+     * Renders the real photorealistic sculpted 3D GLB budgerigar with smooth GPU skeletal
+     * deformation (neck/head, left/right wings, tail, right foot tuck, body build morph)
+     * and 5-zone + 7-wing-pattern pigment recoloring.
+     */
+    private fun drawGlbBudgie3D(
+        appearance: BudgieAppearance,
+        pose: BudgiePose,
+        markingColor: Int,
+        breathX: Float,
+        breathY: Float,
+        breathZ: Float,
+        camX: Float,
+        camY: Float,
+        camZ: Float
+    ) {
+        GLES20.glUseProgram(glbProgram)
+
+        System.arraycopy(rootMatrix, 0, modelMatrix, 0, 16)
+        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+        extractNormalMatrix3(modelMatrix, normalMat3)
+
+        GLES20.glUniformMatrix4fv(glbUMvp, 1, false, mvpMatrix, 0)
+        GLES20.glUniformMatrix4fv(glbUModel, 1, false, modelMatrix, 0)
+        GLES20.glUniformMatrix3fv(glbUNormalMat, 1, false, normalMat3, 0)
+        GLES20.glUniform3f(glbUCameraPos, camX, camY, camZ)
+        GLES20.glUniform1f(glbUNightMix, if (pose.isNightAmbiance) 1f else 0f)
+
+        // Bind photorealistic 1024x1024 budgerigar feather texture
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, assetModel.textureId)
+        GLES20.glUniform1i(glbUTexture, 0)
+
+        // --- Skeletal Animation Matrices ---
+        val build = appearance.bodyBuild
+        // Normalize BodyBuild relative to SLIM baseline (GLB itself is already a sleek natural budgie!)
+        val buildW = (build.bodyWidthScale / 0.88f).coerceIn(0.92f, 1.24f)
+        val buildD = (build.chestDepthScale / 0.86f).coerceIn(0.92f, 1.24f)
+        val headS = (build.headScale / 0.96f).coerceIn(0.94f, 1.16f)
+        GLES20.glUniform3f(glbUBodyScale, buildW * breathX, breathY, buildD * breathZ)
+        GLES20.glUniform1f(glbUHeadScale, headS * (1f + pose.fluffAmount * 0.04f))
+        GLES20.glUniform1f(glbUFluff, pose.fluffAmount)
+        GLES20.glUniform1f(glbUCheekFluff, pose.cheekFluff)
+        GLES20.glUniform1f(glbUTailFan, pose.tailFan)
+        GLES20.glUniform1f(glbUOneFootTuck, pose.oneFootTuck)
+        GLES20.glUniform1f(glbUWingStretch, pose.wingStretch)
+
+        // Head / Neck Articulation (smoothly skinned across neck so zero detachment!)
+        val preen = pose.preenProgress
+        val sleepTuck = pose.sleepTuckAmount
+        val bobY = pose.headOffsetY * 0.0045f * (1f - sleepTuck)
+        val bobZ = -pose.headOffsetX * 0.0038f * (1f - sleepTuck)
+
+        // Note: GLB rest pose already looks naturally ~14° toward viewer (-X), so rest yaw is 0°!
+        val headYaw = -preen * 78f +
+            sleepTuck * 128f +
+            sin(pose.timeSec * 0.65f) * 6.5f * (1f - sleepTuck)
+        val headPitch = preen * 32f +
+            sleepTuck * 18f +
+            (if (pose.drinkProgress > 0.05f && ((pose.timeSec * 1.15f) % 1f) >= 0.52f) -24f * pose.drinkProgress else 0f) +
+            pose.beakOpen * 4f
+        val headRoll = -pose.headTiltDeg * 0.85f * (1f - sleepTuck)
+
+        setEulerMat3(glbUHeadRot, headYaw, headPitch, headRoll)
+        GLES20.glUniform3f(
+            glbUHeadTrans,
+            preen * -0.045f + sleepTuck * 0.025f,
+            bobY - preen * 0.06f - sleepTuck * 0.055f,
+            bobZ - preen * 0.035f - sleepTuck * 0.075f
+        )
+
+        // Left (+X) & Right (-X) 3D Wing Flapping + Iconic Viewer-Side Wing Stretch
+        val flap = pose.wingFlapAngle
+        val stretch = pose.wingStretch
+        setEulerMat3(glbUWingLRot, yawDeg = flap * 12f, pitchDeg = -flap * 14f, rollDeg = flap * 62f)
+        setEulerMat3(
+            glbUWingRRot,
+            yawDeg = -flap * 12f - stretch * 16f,
+            pitchDeg = -flap * 14f - stretch * 22f,
+            rollDeg = -flap * 62f - stretch * 18f
+        )
+
+        // Tail Wag & Breathing Bob
+        val tailWag = pose.tailWagDeg + sin(pose.breathPhase - 0.5f) * 1.6f
+        val tailBobPitch = sin(pose.breathPhase - 0.4f) * 2.2f
+        setEulerMat3(glbUTailRot, yawDeg = tailWag * 0.4f, pitchDeg = tailBobPitch, rollDeg = tailWag)
+
+        // --- Multi-Zone Color & Mutation Uniforms ---
+        setColorUniform(glbUHeadColor, appearance.headColor)
+        setColorUniform(glbUUpperColor, appearance.upperBodyColor)
+        setColorUniform(glbULowerColor, appearance.lowerBodyColor)
+        setColorUniform(glbUWingColor, appearance.wingColor)
+        setColorUniform(glbUTailColor, appearance.tailColor)
+        setColorUniform(glbUCheekColor, appearance.cheekColor)
+        setColorUniform(glbUCereColor, appearance.cereType.colorArgb)
+        setColorUniform(glbUMarkingColor, markingColor)
+
+        val isPinkFeet = appearance.eyeType == EyeType.RUBY_RED || appearance.wingPattern == WingPattern.PIED
+        val footTint = if (isPinkFeet) 0xFFE8B4BA.toInt() else 0xFFB8C0C9.toInt()
+        setColorUniform(glbUFootColor, footTint)
+
+        GLES20.glUniform1i(glbUWingPattern, appearance.wingPattern.ordinal)
+        GLES20.glUniform1i(glbUEyeType, appearance.eyeType.ordinal)
+        GLES20.glUniform1f(glbUEyePin, pose.eyePinAmount)
+        val eyeClose = maxOf(pose.blinkAmount, pose.drowsiness * 0.92f).coerceIn(0f, 1f)
+        GLES20.glUniform1f(glbUEyeClose, eyeClose)
+        GLES20.glUniform1i(
+            glbUThroatSpots,
+            when (appearance.throatSpots) {
+                ThroatSpotStyle.CLASSIC -> 2
+                ThroatSpotStyle.SUBTLE -> 1
+                ThroatSpotStyle.NONE -> 0
+            }
+        )
+
+        // --- Bind GPU VBO / IBO and Draw 21,577 Triangles ---
+        val stride = BudgieAssetModel.STRIDE_BYTES
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, assetModel.vertexVbo)
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, assetModel.indexVbo)
+
+        GLES20.glEnableVertexAttribArray(glbAPos)
+        GLES20.glVertexAttribPointer(glbAPos, 3, GLES20.GL_FLOAT, false, stride, 0)
+
+        GLES20.glEnableVertexAttribArray(glbANormal)
+        GLES20.glVertexAttribPointer(glbANormal, 3, GLES20.GL_FLOAT, false, stride, 3 * 4)
+
+        GLES20.glEnableVertexAttribArray(glbAUv)
+        GLES20.glVertexAttribPointer(glbAUv, 2, GLES20.GL_FLOAT, false, stride, 6 * 4)
+
+        GLES20.glEnableVertexAttribArray(glbAZoneA)
+        GLES20.glVertexAttribPointer(glbAZoneA, 4, GLES20.GL_FLOAT, false, stride, 8 * 4)
+
+        GLES20.glEnableVertexAttribArray(glbAZoneB)
+        GLES20.glVertexAttribPointer(glbAZoneB, 4, GLES20.GL_FLOAT, false, stride, 12 * 4)
+
+        GLES20.glEnableVertexAttribArray(glbARig)
+        GLES20.glVertexAttribPointer(glbARig, 4, GLES20.GL_FLOAT, false, stride, 16 * 4)
+
+        GLES20.glDrawElements(GLES20.GL_TRIANGLES, assetModel.indexCount, GLES20.GL_UNSIGNED_SHORT, 0)
+
+        // Cleanly disable extra attributes & unbind VBOs so procedural prop draws never collide
+        GLES20.glDisableVertexAttribArray(glbAPos)
+        GLES20.glDisableVertexAttribArray(glbANormal)
+        GLES20.glDisableVertexAttribArray(glbAUv)
+        GLES20.glDisableVertexAttribArray(glbAZoneA)
+        GLES20.glDisableVertexAttribArray(glbAZoneB)
+        GLES20.glDisableVertexAttribArray(glbARig)
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+    }
+
+    private fun setEulerMat3(location: Int, yawDeg: Float, pitchDeg: Float, rollDeg: Float) {
+        Matrix.setIdentityM(rotMat4, 0)
+        Matrix.rotateM(rotMat4, 0, yawDeg, 0f, 1f, 0f)
+        Matrix.rotateM(rotMat4, 0, pitchDeg, 1f, 0f, 0f)
+        Matrix.rotateM(rotMat4, 0, rollDeg, 0f, 0f, 1f)
+        rotMat3[0] = rotMat4[0]; rotMat3[1] = rotMat4[1]; rotMat3[2] = rotMat4[2]
+        rotMat3[3] = rotMat4[4]; rotMat3[4] = rotMat4[5]; rotMat3[5] = rotMat4[6]
+        rotMat3[6] = rotMat4[8]; rotMat3[7] = rotMat4[9]; rotMat3[8] = rotMat4[10]
+        GLES20.glUniformMatrix3fv(location, 1, false, rotMat3, 0)
+    }
+
+    /**
+     * Fallback procedural 3D budgerigar renderer (only invoked if Context was not supplied or assets failed).
+     */
+    private fun drawProceduralBudgie3D(
+        appearance: BudgieAppearance,
+        pose: BudgiePose,
+        markingColor: Int,
+        breathX: Float,
+        breathY: Float,
+        breathZ: Float
+    ) {
+        GLES20.glUseProgram(program)
+        GLES20.glUniform1i(uWingPattern, appearance.wingPattern.ordinal)
+        GLES20.glUniform1i(uEyeType, appearance.eyeType.ordinal)
+        GLES20.glUniform1f(uEyePin, pose.eyePinAmount)
+        GLES20.glUniform1i(
+            uThroatSpots,
+            when (appearance.throatSpots) {
+                ThroatSpotStyle.CLASSIC -> 2
+                ThroatSpotStyle.SUBTLE -> 1
+                ThroatSpotStyle.NONE -> 0
+            }
+        )
+        setColorUniform(uMarkingColor, markingColor)
+
+        val build = appearance.bodyBuild
         drawFeet3D(appearance, pose)
 
-        // 3D Sculpted Torso + Continuous Neck
         Matrix.setIdentityM(tempMatrix, 0)
         Matrix.scaleM(
             tempMatrix, 0,
@@ -324,26 +646,18 @@ class BudgieGL3DRenderer {
         setColorUniform(uAccentColor, appearance.headColor)
         drawMesh(torsoMesh, PART_BODY)
 
-        // 3D Long Tapered Tail
         val tailWag = pose.tailWagDeg + sin(pose.breathPhase - 0.5f) * 1.6f
         drawTail3D(appearance, pose, tailWag)
 
-        // Left & Right 3D Sculpted Wings
         drawWing3D(leftWingMesh, +1f, appearance, pose, build.bodyWidthScale * breathX, build.chestDepthScale * breathZ)
         drawWing3D(rightWingMesh, -1f, appearance, pose, build.bodyWidthScale * breathX, build.chestDepthScale * breathZ)
 
-        // Articulated 3D Head + Beak + Cere + Glossy Eyeballs + Eyelids
         val preen = pose.preenProgress
         val sleepTuck = pose.sleepTuckAmount
         val bobY = pose.headOffsetY * 0.0055f * (1f - sleepTuck)
         val bobZ = -pose.headOffsetX * 0.0045f * (1f - sleepTuck)
-
-        val headYaw = -16f * (1f - sleepTuck) * (1f - preen) -
-            preen * 96f +
-            sleepTuck * 155f +
-            sin(pose.timeSec * 0.65f) * 6f * (1f - sleepTuck)
-        val headPitch = preen * 36f +
-            sleepTuck * 22f +
+        val headYaw = -16f * (1f - sleepTuck) * (1f - preen) - preen * 96f + sleepTuck * 155f + sin(pose.timeSec * 0.65f) * 6f * (1f - sleepTuck)
+        val headPitch = preen * 36f + sleepTuck * 22f +
             (if (pose.drinkProgress > 0.05f && ((pose.timeSec * 1.15f) % 1f) >= 0.52f) -26f * pose.drinkProgress else 0f)
         val headRoll = -pose.headTiltDeg * 0.9f * (1f - sleepTuck)
 
@@ -415,18 +729,6 @@ class BudgieGL3DRenderer {
                 drawMesh(sphereMesh, PART_SOLID_FEATHER)
             }
         }
-
-        if (drawProps) {
-            if (pose.eatProgress > 0.04f) {
-                drawPropBowl3D(isWater = false, progress = pose.eatProgress, timeSec = pose.timeSec)
-            }
-            if (pose.drinkProgress > 0.04f) {
-                drawPropBowl3D(isWater = true, progress = pose.drinkProgress, timeSec = pose.timeSec)
-            }
-            if (pose.pettingIntensity > 0.08f) {
-                drawFloatingLoveOrbs3D(pose)
-            }
-        }
     }
 
     private fun drawTail3D(appearance: BudgieAppearance, pose: BudgiePose, wagDeg: Float) {
@@ -434,7 +736,6 @@ class BudgieGL3DRenderer {
         val tailTip = shadeColor(tailColor, 0.62f)
         val fan = pose.tailFan * 10f
 
-        // Central long tail feather
         Matrix.setIdentityM(tempMatrix, 0)
         Matrix.translateM(tempMatrix, 0, 0f, -0.46f, -0.24f)
         Matrix.rotateM(tempMatrix, 0, wagDeg, 0f, 0f, 1f)
@@ -443,7 +744,6 @@ class BudgieGL3DRenderer {
         setColorUniform(uSecondaryColor, tailTip)
         drawMesh(tailMesh, PART_TAIL)
 
-        // Left & right stepped shorter outer rectrices
         for (side in listOf(-1f, +1f)) {
             Matrix.setIdentityM(tempMatrix, 0)
             Matrix.translateM(tempMatrix, 0, side * 0.035f, -0.45f, -0.23f)
@@ -464,7 +764,6 @@ class BudgieGL3DRenderer {
         scaleX: Float,
         scaleZ: Float
     ) {
-        // Right wing (viewer-facing side = -1f) performs the iconic budgerigar wing stretch!
         val isStretchWing = side < 0f
         val stretch = if (isStretchWing) pose.wingStretch else 0f
         val flap = pose.wingFlapAngle
@@ -476,7 +775,6 @@ class BudgieGL3DRenderer {
             0.22f,
             0.02f * scaleZ
         )
-        // Real 3D wing flapping lifts outward around Z-axis; stretching extends backward & slightly out!
         Matrix.rotateM(tempMatrix, 0, side * (flap * 68f + stretch * 16f), 0f, 0f, 1f)
         Matrix.rotateM(tempMatrix, 0, -stretch * 24f - flap * 14f, 1f, 0f, 0f)
         Matrix.rotateM(tempMatrix, 0, side * stretch * 18f, 0f, 1f, 0f)
@@ -544,7 +842,6 @@ class BudgieGL3DRenderer {
         }
         drawMesh(bowlMesh, PART_CERAMIC)
 
-        // Bowl contents (glistening water disc or mound of golden millet seeds)
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.translateM(modelMatrix, 0, -0.34f, -0.46f, 0.36f)
         Matrix.scaleM(modelMatrix, 0, 0.155f * s, 0.025f * s, 0.155f * s)
@@ -563,8 +860,8 @@ class BudgieGL3DRenderer {
         for (i in 0..2) {
             val p = (pose.timeSec * 0.85f + i * 0.33f) % 1f
             val ox = -0.18f + i * 0.18f + sin(p * 6f + i) * 0.05f
-            val oy = 0.72f + p * 0.34f
-            val oz = 0.22f
+            val oy = 0.62f + p * 0.34f
+            val oz = 0.24f
             val r = (0.032f * sin(p * PI.toFloat())).coerceAtLeast(0.004f)
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, ox, oy, oz)
@@ -621,6 +918,7 @@ class BudgieGL3DRenderer {
         GLES20.glEnableVertexAttribArray(bgAPos)
         GLES20.glVertexAttribPointer(bgAPos, 2, GLES20.GL_FLOAT, false, 0, fullScreenQuad)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glDisableVertexAttribArray(bgAPos)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
     }
 
@@ -634,7 +932,6 @@ class BudgieGL3DRenderer {
     }
 
     private fun extractNormalMatrix3(m: FloatArray, out: FloatArray) {
-        // Upper-left 3x3 inverse-transpose for accurate non-uniform scaled 3D normals
         val a00 = m[0]; val a01 = m[1]; val a02 = m[2]
         val a10 = m[4]; val a11 = m[5]; val a12 = m[6]
         val a20 = m[8]; val a21 = m[9]; val a22 = m[10]
@@ -651,7 +948,6 @@ class BudgieGL3DRenderer {
 
         val det = a00 * c00 + a01 * c01 + a02 * c02
         val invDet = if (abs(det) > 1e-6f) 1f / det else 1f
-        // Column-major 3x3 for OpenGL
         out[0] = c00 * invDet; out[1] = c01 * invDet; out[2] = c02 * invDet
         out[3] = c10 * invDet; out[4] = c11 * invDet; out[5] = c12 * invDet
         out[6] = c20 * invDet; out[7] = c21 * invDet; out[8] = c22 * invDet
@@ -664,6 +960,11 @@ class BudgieGL3DRenderer {
         GLES20.glAttachShader(prog, vs)
         GLES20.glAttachShader(prog, fs)
         GLES20.glLinkProgram(prog)
+        val linkStatus = IntArray(1)
+        GLES20.glGetProgramiv(prog, GLES20.GL_LINK_STATUS, linkStatus, 0)
+        if (linkStatus[0] == 0) {
+            Log.e(TAG, "Program link error: ${GLES20.glGetProgramInfoLog(prog)}")
+        }
         GLES20.glDeleteShader(vs)
         GLES20.glDeleteShader(fs)
         return prog
@@ -673,6 +974,11 @@ class BudgieGL3DRenderer {
         val shader = GLES20.glCreateShader(type)
         GLES20.glShaderSource(shader, src)
         GLES20.glCompileShader(shader)
+        val status = IntArray(1)
+        GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, status, 0)
+        if (status[0] == 0) {
+            Log.e(TAG, "Shader compile error ($type): ${GLES20.glGetShaderInfoLog(shader)}")
+        }
         return shader
     }
 
@@ -693,14 +999,19 @@ class BudgieGL3DRenderer {
     }
 
     fun release() {
+        assetModel.release()
         if (program != 0) GLES20.glDeleteProgram(program)
         if (bgProgram != 0) GLES20.glDeleteProgram(bgProgram)
+        if (glbProgram != 0) GLES20.glDeleteProgram(glbProgram)
         program = 0
         bgProgram = 0
+        glbProgram = 0
         initialized = false
     }
 
     companion object {
+        private const val TAG = "BudgieGL3DRenderer"
+
         private const val PART_BODY = 0
         private const val PART_HEAD = 1
         private const val PART_WING = 2
@@ -713,6 +1024,371 @@ class BudgieGL3DRenderer {
         private const val PART_SOLID_FEATHER = 9
         private const val PART_CERAMIC = 10
         private const val PART_WATER = 11
+
+        /**
+         * GPU-skinned vertex shader for the photorealistic 3D GLB budgerigar (`budgie_model.bm3d`).
+         * Smoothly articulates Neck/Head, Left/Right Wings, Tail, Right Foot, BodyBuild, and Fluff.
+         */
+        private const val GLB_VERTEX_SHADER = """
+            attribute vec3 aPos;
+            attribute vec3 aNormal;
+            attribute vec2 aUv;
+            attribute vec4 aZoneA;
+            attribute vec4 aZoneB;
+            attribute vec4 aRig;
+
+            uniform mat4 uMvp;
+            uniform mat4 uModel;
+            uniform mat3 uNormalMat;
+
+            uniform mat3 uHeadRot;
+            uniform vec3 uHeadTrans;
+            uniform mat3 uWingLRot;
+            uniform mat3 uWingRRot;
+            uniform mat3 uTailRot;
+
+            uniform vec3 uBodyScale;
+            uniform float uHeadScale;
+            uniform float uFluff;
+            uniform float uCheekFluff;
+            uniform float uTailFan;
+            uniform float uOneFootTuck;
+            uniform float uWingStretch;
+
+            varying vec3 vWorldPos;
+            varying vec3 vWorldNormal;
+            varying vec3 vLocalPos;
+            varying vec2 vUv;
+            varying vec4 vZoneA;
+            varying vec4 vZoneB;
+
+            void main() {
+                vec3 pos = aPos;
+                vec3 nrm = normalize(aNormal);
+
+                float wFoot = max(0.0, -aZoneB.x);
+                float wCere = max(0.0, aZoneB.x);
+                float wBeak = aZoneB.y;
+                float wCheek = aZoneB.w;
+                float wHard = clamp(wFoot + wBeak + wCere + aZoneB.z, 0.0, 1.0);
+
+                // 1. BodyBuild (SLIM / CLASSIC / JUMBO) & breathing morph on torso
+                float wTorso = clamp(1.0 - aRig.x * 0.85 - aRig.w - wFoot, 0.0, 1.0);
+                vec3 chestCenter = vec3(0.0, -0.08, 0.04);
+                vec3 relChest = pos - chestCenter;
+                vec3 scaledChest = vec3(
+                    relChest.x * mix(1.0, uBodyScale.x, wTorso),
+                    relChest.y * mix(1.0, uBodyScale.y, wTorso),
+                    relChest.z * mix(1.0, uBodyScale.z, wTorso)
+                ) + chestCenter;
+                pos = scaledChest;
+
+                // Head size morph & gentle feather fluff / petting cheek puff
+                vec3 headPivot = vec3(-0.02, 0.20, 0.16);
+                pos = mix(pos, (pos - headPivot) * uHeadScale + headPivot, aRig.x);
+
+                float fluffPush = uFluff * 0.026 * (1.0 - wHard) * (1.0 - aRig.w * 0.7);
+                float cheekPush = uCheekFluff * 0.024 * clamp(wCheek + aRig.x * 0.35 * (1.0 - wHard), 0.0, 1.0);
+                pos += nrm * (fluffPush + cheekPush);
+
+                // 2. Smooth 3D Wing Flapping (+X Left Wing, -X Right Wing) & Viewer-Side Wing Stretch
+                if (aRig.y > 0.001) {
+                    vec3 wlPivot = vec3(0.16, 0.14, 0.02);
+                    vec3 wlPos = uWingLRot * (pos - wlPivot) + wlPivot;
+                    pos = mix(pos, wlPos, aRig.y);
+                    nrm = normalize(mix(nrm, uWingLRot * nrm, aRig.y));
+                }
+                if (aRig.z > 0.001) {
+                    vec3 wrPivot = vec3(-0.16, 0.14, 0.02);
+                    vec3 relR = pos - wrPivot;
+                    // Stretch lengthens the wing gracefully backward & slightly down
+                    relR *= vec3(1.0, 1.0 + uWingStretch * 0.14, 1.0 + uWingStretch * 0.16);
+                    vec3 wrPos = uWingRRot * relR + wrPivot;
+                    pos = mix(pos, wrPos, aRig.z);
+                    nrm = normalize(mix(nrm, uWingRRot * nrm, aRig.z));
+                }
+
+                // 3. Smooth 3D Tail Wag, Breathing Bob & Fanning
+                if (aRig.w > 0.001) {
+                    vec3 tailPivot = vec3(0.0, -0.34, -0.30);
+                    vec3 relT = pos - tailPivot;
+                    relT.x *= 1.0 + uTailFan * 0.24 * aRig.w;
+                    vec3 tPos = uTailRot * relT + tailPivot;
+                    pos = mix(pos, tPos, aRig.w);
+                    nrm = normalize(mix(nrm, uTailRot * nrm, aRig.w));
+                }
+
+                // 4. Smooth 3D Head & Neck Articulation (curious tilt, bob, preen, night sleep head-tuck!)
+                if (aRig.x > 0.001) {
+                    vec3 hPos = uHeadRot * (pos - headPivot) + headPivot + uHeadTrans;
+                    pos = mix(pos, hPos, aRig.x);
+                    nrm = normalize(mix(nrm, uHeadRot * nrm, aRig.x));
+                }
+
+                // 5. Right (-X) Foot One-Foot Perch Tuck & Leg Stretch
+                float wRightFoot = wFoot * step(aPos.x, 0.0);
+                if (wRightFoot > 0.001) {
+                    vec3 footDelta = vec3(0.02, 0.16, -0.03) * uOneFootTuck +
+                                     vec3(-0.06, -0.08, -0.22) * uWingStretch;
+                    pos += footDelta * wRightFoot;
+                }
+
+                vec4 worldPos = uModel * vec4(pos, 1.0);
+                vWorldPos = worldPos.xyz;
+                vWorldNormal = normalize(uNormalMat * nrm);
+                vLocalPos = aPos;
+                vUv = aUv;
+                vZoneA = aZoneA;
+                vZoneB = aZoneB;
+                gl_Position = uMvp * vec4(pos, 1.0);
+            }
+        """
+
+        /**
+         * Photorealistic textured + 5-zone recolored + 7-wing-pattern + animated-eye fragment shader.
+         * Preserves 100% of original sculpted feather shading, crown/nape stripes, and covert scallops
+         * from `budgie_color.jpg` while seamlessly applying every user color & mutation preset.
+         */
+        private const val GLB_FRAGMENT_SHADER = """
+            precision mediump float;
+
+            varying vec3 vWorldPos;
+            varying vec3 vWorldNormal;
+            varying vec3 vLocalPos;
+            varying vec2 vUv;
+            varying vec4 vZoneA;
+            varying vec4 vZoneB;
+
+            uniform sampler2D uTexture;
+            uniform vec3 uCameraPos;
+
+            uniform vec3 uHeadColor;
+            uniform vec3 uUpperColor;
+            uniform vec3 uLowerColor;
+            uniform vec3 uWingColor;
+            uniform vec3 uTailColor;
+            uniform vec3 uCheekColor;
+            uniform vec3 uCereColor;
+            uniform vec3 uMarkingColor;
+            uniform vec3 uFootColor;
+
+            uniform int uWingPattern;
+            uniform int uEyeType;
+            uniform float uEyePin;
+            uniform float uEyeClose;
+            uniform int uThroatSpots;
+            uniform float uNightMix;
+
+            float hash31(vec3 p) {
+                p = fract(p * 0.1031);
+                p += dot(p, p.yzx + 33.33);
+                return fract((p.x + p.y) * p.z);
+            }
+
+            float smoothNoise3(vec3 p) {
+                vec3 i = floor(p);
+                vec3 f = fract(p);
+                f = f * f * (3.0 - 2.0 * f);
+                float n000 = hash31(i);
+                float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+                float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+                float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+                float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+                float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+                float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+                float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+                return mix(
+                    mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
+                    mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y),
+                    f.z
+                );
+            }
+
+            void main() {
+                vec3 N = normalize(vWorldNormal);
+                vec3 V = normalize(uCameraPos - vWorldPos);
+
+                vec3 tex = texture2D(uTexture, vUv).rgb;
+                float texLum = dot(tex, vec3(0.299, 0.587, 0.114));
+                float texMax = max(tex.r, max(tex.g, tex.b));
+                // Base lightness that keeps bright whites/yellows luminous on originally-skyblue body feathers
+                float baseShade = clamp(mix(texLum, texMax, 0.58) * 1.18, 0.0, 1.12);
+
+                // Dark feather markings mask (crown stripes, nape ripples, throat spots, wing scallops, dark tail tips)
+                float markMask = smoothstep(0.56, 0.22, texMax);
+
+                float wHead = vZoneA.x;
+                float wLower = vZoneA.y;
+                float wWing = vZoneA.z;
+                float wTail = vZoneA.w;
+                float wUpper = clamp(1.0 - wHead - wLower - wWing - wTail, 0.0, 1.0);
+
+                float wCere = max(0.0, vZoneB.x);
+                float wFoot = max(0.0, -vZoneB.x);
+                float wBeak = vZoneB.y;
+                float wEye = vZoneB.z;
+                float wCheek = vZoneB.w;
+
+                // 1. HEAD / MASK / CROWN / NAPE STRIPES
+                float headMarkFactor = markMask;
+                if (uWingPattern == 5) {
+                    // CLEARWING / Lutino / Albino: gently clear crown stripes & throat spots
+                    headMarkFactor *= 0.07;
+                } else if (uWingPattern == 1) {
+                    // OPALINE: lighter crown barring
+                    headMarkFactor *= 0.55;
+                }
+                if (uThroatSpots == 0 && vLocalPos.y < 0.30 && vLocalPos.z > 0.22) {
+                    headMarkFactor *= 0.08;
+                } else if (uThroatSpots == 1 && vLocalPos.y < 0.30 && vLocalPos.z > 0.22) {
+                    headMarkFactor *= 0.48;
+                }
+                vec3 headLight = uHeadColor * clamp(baseShade * 1.04, 0.38, 1.12);
+                vec3 headDark = uMarkingColor * (0.55 + 0.65 * texLum);
+                vec3 colHead = mix(headLight, headDark, headMarkFactor * 0.92);
+
+                // 2. UPPER BODY & LOWER BODY (smooth feather pigment recoloring preserving real shading)
+                vec3 colUpper = uUpperColor * clamp(baseShade, 0.28, 1.12);
+                vec3 colLower = uLowerColor * clamp(baseShade, 0.28, 1.12);
+
+                // 3. WINGS (all 7 authentic WingPattern mutations over real scalloped feathers!)
+                vec3 wingBase = (uWingPattern == 1) ? mix(uWingColor, uUpperColor, 0.42) : uWingColor;
+                vec3 wingLight = wingBase * clamp(baseShade * 1.05, 0.42, 1.12);
+                vec3 wingDark = uMarkingColor * (0.52 + 0.72 * texLum);
+                vec3 colWing;
+                if (uWingPattern == 5) {
+                    // CLEARWING: luminous clear wing feathers with delicate ghost edge
+                    colWing = mix(wingLight, wingDark, markMask * 0.14);
+                } else if (uWingPattern == 2) {
+                    // SPANGLE: bright pale covert center + crisp dark crescent rim!
+                    float spangleRim = smoothstep(0.16, 0.46, markMask) * smoothstep(0.92, 0.46, markMask);
+                    colWing = mix(wingLight * 1.04, wingDark, spangleRim * 1.35);
+                } else if (uWingPattern == 6) {
+                    // PIED: organic clear patches breaking up dark wing markings
+                    float piedPatch = smoothstep(0.42, 0.58, smoothNoise3(vLocalPos * 7.5 + vec3(1.3, 0.7, 2.1)));
+                    colWing = mix(wingLight, wingDark, markMask * (1.0 - piedPatch * 0.88) * 0.92);
+                } else {
+                    // NORMAL / OPALINE / CINNAMON / GREYWING
+                    float str = (uWingPattern == 1) ? 0.68 : 0.94;
+                    colWing = mix(wingLight, wingDark, markMask * str);
+                }
+
+                // 4. TAIL (preserving dark tip shading & longitudinal feather sheen)
+                vec3 colTail = mix(uTailColor * clamp(baseShade, 0.35, 1.10), uTailColor * 0.34, markMask * 0.82);
+
+                // Combine 5 main plumage zones seamlessly
+                vec3 albedo = colHead * wHead + colUpper * wUpper + colLower * wLower + colWing * wWing + colTail * wTail;
+                float specStrength = 0.12 + 0.08 * wWing + 0.10 * wTail;
+                float specPower = 24.0;
+
+                // 5. CHEEK PATCHES (iridescent violet/blue/white cheeks)
+                if (wCheek > 0.02) {
+                    vec3 cheekCol = uCheekColor * clamp(baseShade * 1.08, 0.35, 1.15);
+                    albedo = mix(albedo, cheekCol, clamp(wCheek, 0.0, 1.0));
+                    specStrength = mix(specStrength, 0.24, wCheek);
+                }
+
+                // 6. FLESHY CERE (gender/age indicator above beak)
+                if (wCere > 0.02) {
+                    vec3 cereCol = uCereColor * clamp(baseShade * 1.05, 0.32, 1.12);
+                    albedo = mix(albedo, cereCol, clamp(wCere, 0.0, 1.0));
+                    specStrength = mix(specStrength, 0.38, wCere);
+                    specPower = mix(specPower, 44.0, wCere);
+                }
+
+                // 7. HOOKED KERATIN BEAK
+                if (wBeak > 0.02) {
+                    vec3 beakCol = (uEyeType == 2)
+                        ? mix(tex, vec3(0.92, 0.72, 0.52) * clamp(baseShade, 0.4, 1.1), 0.55)
+                        : tex * 1.06;
+                    albedo = mix(albedo, beakCol, clamp(wBeak, 0.0, 1.0));
+                    specStrength = mix(specStrength, 0.52, wBeak);
+                    specPower = mix(specPower, 60.0, wBeak);
+                }
+
+                // 8. SCALY ZYGODACTYL FEET
+                if (wFoot > 0.02) {
+                    vec3 footCol = mix(tex, uFootColor * clamp(texLum * 1.38, 0.35, 1.12), 0.72);
+                    albedo = mix(albedo, footCol, clamp(wFoot, 0.0, 1.0));
+                    specStrength = mix(specStrength, 0.18, wFoot);
+                }
+
+                // 9. GLOSSY 3D EYES WITH DYNAMIC EYE-PINNING & BLINKING / DROWSY EYELIDS!
+                if (wEye > 0.02) {
+                    vec3 eyeCenter = (vLocalPos.x > 0.0)
+                        ? vec3(0.0725, 0.3870, 0.3895)
+                        : vec3(-0.1801, 0.3858, 0.3143);
+                    vec3 relE = vLocalPos - eyeCenter;
+                    float eyeR = length(relE) / 0.044;
+
+                    // Eyelid sweeps smoothly downward from top of eye as uEyeClose goes 0 -> 1
+                    float lidLine = mix(0.046, -0.048, uEyeClose);
+                    float eyelidMask = smoothstep(lidLine - 0.008, lidLine + 0.008, relE.y) * smoothstep(0.02, 0.12, uEyeClose);
+                    float lidCrease = smoothstep(0.009, 0.0, abs(relE.y - lidLine)) * smoothstep(0.05, 0.25, uEyeClose);
+
+                    vec3 eyeCol;
+                    if (uEyeType == 2) {
+                        // RUBY_RED (Albino / Lutino)
+                        float pupilR = 0.52 - uEyePin * 0.20;
+                        vec3 ruby = mix(vec3(0.76, 0.14, 0.19), vec3(0.36, 0.03, 0.06), clamp(eyeR, 0.0, 1.0));
+                        eyeCol = mix(ruby, vec3(0.16, 0.01, 0.03), smoothstep(pupilR + 0.10, pupilR - 0.08, eyeR));
+                    } else if (uEyeType == 1) {
+                        // BABY_BLACK (glossy black doe eye)
+                        eyeCol = vec3(0.04, 0.045, 0.06);
+                    } else {
+                        // NATURAL_IRIS (adult ivory iris ring + dynamic excited eye-pinning!)
+                        float pupilR = 0.58 - uEyePin * 0.25;
+                        float irisRing = smoothstep(0.95, 0.72, eyeR);
+                        float pupil = smoothstep(pupilR + 0.09, pupilR - 0.07, eyeR);
+                        eyeCol = mix(vec3(0.09, 0.10, 0.12), vec3(0.88, 0.90, 0.85), irisRing * (0.45 + 0.55 * uEyePin));
+                        eyeCol = mix(eyeCol, vec3(0.025, 0.03, 0.04), pupil);
+                    }
+
+                    // Crisp wet cornea window catchlight
+                    float catchlight = smoothstep(0.28, 0.06, length(relE.yz - vec2(0.012, 0.014)) / 0.044);
+                    eyeCol += vec3(0.95, 0.98, 1.0) * catchlight * 0.65;
+
+                    // Blend feathered eyelid over eye when blinking / sleeping
+                    vec3 lidColor = uHeadColor * 0.84 * (1.0 - lidCrease * 0.45);
+                    vec3 finalEye = mix(eyeCol, lidColor, eyelidMask);
+
+                    float eBlend = clamp(wEye * 1.15, 0.0, 1.0);
+                    albedo = mix(albedo, finalEye, eBlend);
+                    float openEye = eBlend * (1.0 - eyelidMask);
+                    specStrength = mix(specStrength, 0.95, openEye);
+                    specPower = mix(specPower, 110.0, openEye);
+                }
+
+                // --- BALANCED STUDIO 3-POINT LIGHTING (avoids double-darkening pre-shaded photo texture!) ---
+                vec3 keyDir = normalize(vec3(-0.55, 0.72, 0.68));
+                vec3 fillDir = normalize(vec3(0.65, 0.22, 0.42));
+
+                float wrap = 0.52;
+                float keyDiff = clamp((dot(N, keyDir) + wrap) / (1.0 + wrap), 0.0, 1.0);
+                float fillDiff = clamp(dot(N, fillDir), 0.0, 1.0) * 0.22;
+
+                float hemi = N.y * 0.5 + 0.5;
+                vec3 ambient = mix(vec3(0.46, 0.45, 0.46), vec3(0.58, 0.61, 0.65), hemi);
+
+                vec3 H = normalize(keyDir + V);
+                float spec = pow(max(dot(N, H), 0.0), specPower) * specStrength;
+
+                float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+                vec3 rimCol = mix(vec3(1.0, 0.98, 0.92), vec3(0.55, 0.68, 0.95), uNightMix);
+
+                vec3 keyCol = mix(vec3(1.02, 1.00, 0.96), vec3(0.58, 0.68, 0.90), uNightMix);
+                vec3 lit = albedo * (ambient + keyDiff * keyCol * 0.58 + fillDiff * vec3(0.84, 0.90, 1.0));
+                lit += vec3(1.0, 0.99, 0.96) * spec;
+                lit += rimCol * fresnel * 0.24 * (0.45 + 0.55 * keyDiff);
+
+                // Soft moonlit twilight tint at night
+                lit = mix(lit, lit * vec3(0.72, 0.80, 0.96), uNightMix * 0.45);
+                lit = clamp(lit, 0.0, 1.0);
+
+                // Premultiplied alpha = 1.0 for crisp transparent overlays & Compose views
+                gl_FragColor = vec4(lit, 1.0);
+            }
+        """
 
         private const val VERTEX_SHADER = """
             attribute vec3 aPos;
@@ -785,23 +1461,16 @@ class BudgieGL3DRenderer {
                 float featherBump = 0.0;
                 float ao = 1.0;
 
-                // Fine directional feather barb noise
                 float barbNoise = vnoise(vec2(vUv.x * 75.0, vUv.y * 22.0));
                 float microBarb = sin(vUv.x * 240.0 + barbNoise * 3.0) * 0.5 + 0.5;
 
                 if (uPartType == 0) {
-                    // 3D TORSO + NECK: Organic feathered blend between Upper Body (back/chest),
-                    // Lower Body (belly), and Head collar at top of neck
                     float bellyMask = smoothstep(0.58, 0.28, vUv.y + (barbNoise - 0.5) * 0.07);
                     float backBias = smoothstep(0.15, -0.35, vLocalPos.z);
                     float lowerFactor = bellyMask * (1.0 - backBias * 0.65);
                     albedo = mix(uPrimaryColor, uSecondaryColor, lowerFactor);
-
-                    // Seamless neck-to-head plumage transition at top of neck
                     float neckBlend = smoothstep(0.78, 0.96, vUv.y + (barbNoise - 0.5) * 0.05);
                     albedo = mix(albedo, uAccentColor, neckBlend);
-
-                    // Overlapping contour feather rows relief (gives lush 3D plushness!)
                     vec2 fGrid = vec2(vUv.x * 16.0, vUv.y * 14.0);
                     fGrid.x += mod(floor(fGrid.y), 2.0) * 0.5;
                     vec2 fCell = fract(fGrid) - vec2(0.5, 0.45);
@@ -810,36 +1479,26 @@ class BudgieGL3DRenderer {
                     featherBump = (fEdge - 0.5) * 0.22 + (microBarb - 0.5) * 0.10;
                     ao *= 0.88 + 0.12 * fEdge;
                     albedo *= 0.94 + 0.09 * barbNoise;
-                    // Subtle chest ambient occlusion under chin
                     ao *= 0.82 + 0.18 * smoothstep(0.86, 0.68, vUv.y);
                 } else if (uPartType == 1) {
-                    // 3D HEAD: Clear adult forehead/mask + AUTHENTIC SLANTED CURVED CROWN & NAPE STRIPES!
                     vec3 lp = normalize(vLocalPos);
                     albedo = uPrimaryColor * (0.95 + 0.08 * barbNoise);
-
-                    // Slanted curved undulating ripples wrapping backward-downward across crown & nape
-                    // Forehead (lp.z > 0.42 && lp.y > -0.15) stays completely clean and bright!
-                    if (uWingPattern != 5) { // Not CLEARWING
-                        float barCoord = lp.y * 15.5 + lp.z * 9.5; // ~31 degree natural backward slant!
+                    if (uWingPattern != 5) {
+                        float barCoord = lp.y * 15.5 + lp.z * 9.5;
                         float wave = sin(barCoord * 3.14159 + sin(lp.x * 10.0) * 0.45);
                         float stripe = smoothstep(0.28, 0.72, wave);
-
-                        float crownStart = (uWingPattern == 1) ? -0.05 : 0.34; // Opaline clears more crown
+                        float crownStart = (uWingPattern == 1) ? -0.05 : 0.34;
                         float backMask = smoothstep(crownStart, crownStart - 0.36, lp.z - lp.y * 0.32);
                         float aboveThroat = smoothstep(-0.55, -0.15, lp.y);
                         float stripeStrength = (uWingPattern == 1 || uWingPattern == 2) ? 0.52 : 0.88;
                         albedo = mix(albedo, uMarkingColor, stripe * backMask * aboveThroat * stripeStrength);
                         featherBump += stripe * backMask * 0.12;
                     }
-
-                    // Iridescent 3D Cheek Patches on BOTH left & right cheeks
                     vec2 cheekPos = vec2(abs(lp.x) - 0.62, lp.y + 0.34);
                     float cheekD = length(vec2(cheekPos.x * 1.4, cheekPos.y * 2.1));
                     float cheekMask = smoothstep(0.38, 0.18, cheekD) * smoothstep(0.12, 0.48, lp.z);
                     albedo = mix(albedo, uSecondaryColor, cheekMask * 0.92);
                     specStrength += cheekMask * 0.22;
-
-                    // Authentic Oval Throat Spots ("Boğaz Benekleri")
                     if (uThroatSpots > 0 && uWingPattern != 5) {
                         float spotR = (uThroatSpots == 1) ? 0.055 : 0.082;
                         float s1 = smoothstep(spotR, spotR * 0.45, length(vec2(abs(lp.x) - 0.20, lp.y + 0.62)));
@@ -847,40 +1506,30 @@ class BudgieGL3DRenderer {
                         float spotMask = max(s1, s2) * smoothstep(0.35, 0.68, lp.z);
                         albedo = mix(albedo, uMarkingColor, spotMask * 0.94);
                     }
-
                     featherBump += (microBarb - 0.5) * 0.12;
                 } else if (uPartType == 2) {
-                    // 3D SCULPTED WING: 5-tier overlapping scalloped covert & flight feather normal relief!
                     vec2 wg = vec2(vUv.x * 9.0, vUv.y * 8.0);
                     wg.x += mod(floor(wg.y), 2.0) * 0.5;
                     vec2 wc = fract(wg) - vec2(0.5, 0.42);
                     float scallop = length(vec2(wc.x * 1.05, wc.y * 1.25));
-
                     vec3 wingBase = (uWingPattern == 1) ? mix(uPrimaryColor, uSecondaryColor, 0.45) : uPrimaryColor;
                     float isPiedClear = (uWingPattern == 6 && hash21(floor(wg)) < 0.35) ? 1.0 : 0.0;
-
                     if (uWingPattern == 5 || isPiedClear > 0.5) {
-                        // CLEARWING / Pied clear patch
                         albedo = wingBase * (0.94 + 0.08 * smoothstep(0.55, 0.2, scallop));
                     } else if (uWingPattern == 2) {
-                        // SPANGLE: Luminous pale center + crisp thin dark crescent outline!
                         float ring = smoothstep(0.30, 0.39, scallop) * smoothstep(0.52, 0.44, scallop);
                         albedo = mix(wingBase * 1.05, uMarkingColor, ring * 0.92);
                     } else {
-                        // NORMAL / OPALINE / CINNAMON / GREYWING: Bold dark scalloped center + bright pale margin
                         float centerR = (uWingPattern == 1) ? 0.30 : 0.38;
                         float darkCore = smoothstep(centerR + 0.08, centerR - 0.04, scallop);
                         albedo = mix(wingBase * 1.06, uMarkingColor, darkCore * 0.94);
                     }
-
-                    // 3D scalloped feather overlap shadow & normal bump
                     float tileEdge = smoothstep(0.54, 0.36, scallop);
                     ao *= 0.80 + 0.20 * tileEdge;
                     featherBump = (tileEdge - 0.5) * 0.34 + (microBarb - 0.5) * 0.14;
                     specStrength = 0.20;
                     specPower = 32.0;
                 } else if (uPartType == 3) {
-                    // 3D TAIL: Tapered gradient + central feather rachis highlight
                     albedo = mix(uPrimaryColor, uSecondaryColor, vUv.y);
                     float shaft = smoothstep(0.08, 0.0, abs(vUv.x - 0.5));
                     albedo = mix(albedo, vec3(0.95, 0.97, 1.0), shaft * 0.22);
@@ -888,13 +1537,11 @@ class BudgieGL3DRenderer {
                     specStrength = 0.24;
                     specPower = 36.0;
                 } else if (uPartType == 4) {
-                    // 3D HOOKED KERATIN BEAK
                     albedo = mix(uPrimaryColor, uSecondaryColor, smoothstep(0.25, 0.95, vUv.y));
                     specStrength = 0.55;
                     specPower = 64.0;
-                    ao *= 0.84 + 0.16 * smoothstep(0.0, 0.22, vUv.y); // Cere shadow at top of beak
+                    ao *= 0.84 + 0.16 * smoothstep(0.0, 0.22, vUv.y);
                 } else if (uPartType == 5) {
-                    // 3D FLESHY BI-LOBED CERE with realistic dark oval nostrils
                     vec3 lp = normalize(vLocalPos);
                     albedo = mix(uPrimaryColor, uSecondaryColor, smoothstep(0.3, -0.6, lp.y));
                     float nostrilDist = length(vec2(abs(lp.x) - 0.50, lp.y - 0.22) * vec2(1.4, 1.8));
@@ -903,21 +1550,16 @@ class BudgieGL3DRenderer {
                     specStrength = 0.42 * (1.0 - nostril);
                     specPower = 48.0;
                 } else if (uPartType == 6) {
-                    // PHOTOREALISTIC 3D GLOSSY WET EYE (with radial iris & dynamic Eye Pinning!)
                     vec3 lp = normalize(vLocalPos);
                     float frontR = length(lp.xy);
                     float facingFront = smoothstep(0.0, 0.25, lp.z);
-
                     if (uEyeType == 2) {
-                        // RUBY_RED (Albino / Lutino)
                         float pupilR = 0.44 - uEyePin * 0.18;
                         vec3 rubyIris = mix(vec3(0.82, 0.16, 0.22), vec3(0.45, 0.04, 0.08), frontR);
                         albedo = mix(rubyIris, vec3(0.18, 0.01, 0.03), smoothstep(pupilR + 0.05, pupilR - 0.03, frontR));
                     } else if (uEyeType == 1) {
-                        // BABY_BLACK (full glossy dark doe eye)
                         albedo = vec3(0.04, 0.05, 0.07);
                     } else {
-                        // NATURAL_IRIS (adult budgie ivory iris ring + dynamic pinning pupil!)
                         float pupilR = 0.50 - uEyePin * 0.22;
                         float irisRing = smoothstep(0.84, 0.72, frontR);
                         float pupilMask = smoothstep(pupilR + 0.05, pupilR - 0.03, frontR);
@@ -925,11 +1567,9 @@ class BudgieGL3DRenderer {
                         albedo = mix(vec3(0.10, 0.12, 0.14), irisCol, irisRing * facingFront);
                         albedo = mix(albedo, vec3(0.02, 0.025, 0.035), pupilMask * facingFront);
                     }
-                    // Wet glossy cornea studio window reflection!
                     specStrength = 1.15;
                     specPower = 128.0;
                 } else if (uPartType == 7) {
-                    // 3D NATURAL WOOD BARK PERCH
                     float grain = vnoise(vec2(vUv.y * 32.0, vUv.x * 10.0));
                     float ridge = vnoise(vec2(vUv.y * 64.0, vUv.x * 22.0));
                     albedo = mix(uSecondaryColor, uPrimaryColor, grain * 0.75 + ridge * 0.25);
@@ -937,62 +1577,41 @@ class BudgieGL3DRenderer {
                     specStrength = 0.08;
                     specPower = 16.0;
                 } else if (uPartType == 8) {
-                    // 3D SCALY ZYGODACTYL FEET
                     float scaleRing = sin(vUv.y * 36.0) * 0.5 + 0.5;
                     albedo = mix(uSecondaryColor, uPrimaryColor, 0.45 + 0.55 * scaleRing);
                     featherBump = (scaleRing - 0.5) * 0.18;
                     specStrength = 0.18;
                 } else if (uPartType == 11) {
-                    // SHIMMERING 3D WATER SURFACE
                     float ripple = sin(length(vLocalPos.xz) * 48.0 - uTime * 8.0) * 0.5 + 0.5;
                     albedo = mix(uSecondaryColor, uPrimaryColor, 0.55 + 0.45 * ripple);
                     specStrength = 0.95;
                     specPower = 96.0;
                 } else {
-                    // CERAMIC / SOLID FEATHER / LEAVES / ORBS
                     albedo = mix(uSecondaryColor, uPrimaryColor, 0.55 + 0.45 * clamp(N.y * 0.5 + 0.5, 0.0, 1.0));
                     specStrength = (uPartType == 10) ? 0.55 : 0.16;
                     specPower = (uPartType == 10) ? 64.0 : 24.0;
                 }
 
-                // Perturb surface normal subtly with feather/bark micro-relief
                 vec3 perturbedN = normalize(N + vec3(featherBump * 0.35, featherBump * 0.28, featherBump * 0.20));
-
-                // 3-POINT VOLUMETRIC 3D STUDIO LIGHTING
                 vec3 keyDir = normalize(vec3(-0.55, 0.74, 0.68));
                 vec3 fillDir = normalize(vec3(0.65, 0.20, 0.40));
-
-                // Soft subsurface wrap diffuse (gives lush, velvety 3D plush feathers!)
                 float wrap = (uPartType == 6 || uPartType == 4 || uPartType == 10) ? 0.08 : 0.38;
                 float keyDiff = clamp((dot(perturbedN, keyDir) + wrap) / (1.0 + wrap), 0.0, 1.0);
                 float fillDiff = clamp(dot(perturbedN, fillDir), 0.0, 1.0) * 0.26;
-
-                // Hemisphere sky + warm ground bounce ambient
                 float hemi = perturbedN.y * 0.5 + 0.5;
                 vec3 skyAmb = mix(vec3(0.24, 0.22, 0.20), vec3(0.36, 0.42, 0.48), hemi);
-
-                // Blinn-Phong + Satin Specular highlight
                 vec3 H = normalize(keyDir + V);
                 float spec = pow(max(dot(perturbedN, H), 0.0), specPower) * specStrength;
-
-                // Crisp 3D Fresnel Rim Light along silhouette (eliminates flat paper look completely!)
                 float fresnel = pow(1.0 - max(dot(perturbedN, V), 0.0), 3.0);
                 vec3 rimCol = mix(vec3(1.0, 0.98, 0.90), vec3(0.55, 0.68, 0.95), uNightMix);
                 float rimStrength = (uPartType == 7) ? 0.14 : 0.34;
-
                 vec3 keyColor = mix(vec3(1.04, 1.00, 0.93), vec3(0.55, 0.65, 0.88), uNightMix);
                 vec3 color = albedo * (skyAmb + keyDiff * keyColor * 0.88 + fillDiff * vec3(0.76, 0.86, 1.0)) * ao;
                 color += vec3(1.0, 0.99, 0.95) * spec;
                 color += rimCol * fresnel * rimStrength * (0.45 + 0.55 * keyDiff);
-
-                // Gentle warm twilight wash at night
                 color = mix(color, color * vec3(0.70, 0.78, 0.96), uNightMix * 0.48);
-
-                // Filmic tone-curve soft shoulder for lush natural color
                 color = color / (color + vec3(0.18)) * 1.12;
                 color = clamp(color, 0.0, 1.0);
-
-                // Premultiplied alpha (a = 1.0 for opaque 3D geometry)
                 gl_FragColor = vec4(color, 1.0);
             }
         """
@@ -1033,11 +1652,9 @@ class BudgieGL3DRenderer {
                         float twinkle = 0.55 + 0.45 * sin(uTime * 1.8 + rnd * 40.0);
                         col += vec3(0.88, 0.92, 1.0) * star * twinkle * 0.85;
                     }
-                    // Soft moon halo
                     float moonD = length((vUv - vec2(0.78, 0.84)) * vec2(1.0, 1.8));
                     col += vec3(0.75, 0.85, 1.0) * smoothstep(0.28, 0.0, moonD) * 0.22;
                 } else {
-                    // Warm sunlit foliage bokeh glow
                     float sunD = length((vUv - vec2(0.22, 0.82)) * vec2(1.0, 1.6));
                     col += vec3(1.0, 0.97, 0.84) * smoothstep(0.55, 0.0, sunD) * 0.20;
                 }

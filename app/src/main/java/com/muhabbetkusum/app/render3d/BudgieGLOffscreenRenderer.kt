@@ -1,5 +1,6 @@
 package com.muhabbetkusum.app.render3d
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.opengl.EGL14
 import android.opengl.EGLConfig
@@ -21,6 +22,7 @@ import java.nio.ByteOrder
 object BudgieGLOffscreenRenderer {
 
     fun renderSnapshotBitmap(
+        context: Context,
         width: Int,
         height: Int,
         appearance: BudgieAppearance,
@@ -32,7 +34,7 @@ object BudgieGLOffscreenRenderer {
     ): Bitmap {
         val glResult = runCatching {
             renderWithEglPbuffer(
-                width, height, appearance, pose, companionAppearance, companionPose, drawPerch, drawProps
+                context.applicationContext, width, height, appearance, pose, companionAppearance, companionPose, drawPerch, drawProps
             )
         }.getOrNull()
 
@@ -50,6 +52,7 @@ object BudgieGLOffscreenRenderer {
     }
 
     private fun renderWithEglPbuffer(
+        appContext: Context,
         width: Int,
         height: Int,
         appearance: BudgieAppearance,
@@ -99,7 +102,7 @@ object BudgieGLOffscreenRenderer {
 
             if (!EGL14.eglMakeCurrent(display, surface, surface, context)) return null
 
-            renderer.initGL()
+            renderer.initGL(appContext)
             renderer.resize(width, height)
             renderer.renderFrame(
                 appearance = appearance,
