@@ -31,3 +31,8 @@ Bu repo **Release Please** + **GitHub Actions** ile otomatik sürümleme ve APK 
 
 `main` dalına Conventional Commit formatında değişiklik gönderildiğinde Release Please otomatik olarak bir **Release PR** açar (`CHANGELOG.md` ve `app/build.gradle.kts` sürümünü günceller). Bu PR birleştirildiğinde GitHub Actions yeni sürümü oluşturur, APK'yı derler ve `budgiebuddy-vX.Y.Z.apk` dosyasını otomatik olarak Release'e ekler.
 
+## Lisans
+
+Bu proje [MIT Lisansı](LICENSE) altında lisanslanmıştır.
+
+
