@@ -1,0 +1,210 @@
+package com.muhabbetkusum.app.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.muhabbetkusum.app.engine.BudgieSleepAndCareLogic
+import com.muhabbetkusum.app.model.BudgieAppearance
+import com.muhabbetkusum.app.model.BudgieCareState
+import com.muhabbetkusum.app.model.BudgieCatalog
+import com.muhabbetkusum.app.model.CereType
+import com.muhabbetkusum.app.model.EyeType
+import com.muhabbetkusum.app.model.ThroatSpotStyle
+import com.muhabbetkusum.app.model.WingPattern
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Process-wide SharedPreferences-backed reactive repository keeping App, Floating Overlay,
+ * Live Wallpaper, and Home Screen Widget instantaneously synchronized.
+ */
+class BudgieRepository private constructor(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _appearance = MutableStateFlow(loadAppearance())
+    val appearance: StateFlow<BudgieAppearance> = _appearance.asStateFlow()
+
+    private val _careState = MutableStateFlow(loadCareState())
+    val careState: StateFlow<BudgieCareState> = _careState.asStateFlow()
+
+    private val _overlayActive = MutableStateFlow(false)
+    val overlayActive: StateFlow<Boolean> = _overlayActive.asStateFlow()
+
+    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        _appearance.value = loadAppearance()
+        _careState.value = loadCareState()
+    }
+
+    init {
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun setOverlayActive(active: Boolean) {
+        _overlayActive.value = active
+    }
+
+    fun updateAppearance(newAppearance: BudgieAppearance) {
+        _appearance.value = newAppearance
+        prefs.edit()
+            .putString(KEY_PRESET_ID, newAppearance.presetId)
+            .putInt(KEY_HEAD_COLOR, newAppearance.headColor)
+            .putInt(KEY_UPPER_COLOR, newAppearance.upperBodyColor)
+            .putInt(KEY_LOWER_COLOR, newAppearance.lowerBodyColor)
+            .putInt(KEY_WING_COLOR, newAppearance.wingColor)
+            .putInt(KEY_TAIL_COLOR, newAppearance.tailColor)
+            .putInt(KEY_CHEEK_COLOR, newAppearance.cheekColor)
+            .putString(KEY_WING_PATTERN, newAppearance.wingPattern.name)
+            .putString(KEY_CERE_TYPE, newAppearance.cereType.name)
+            .putString(KEY_EYE_TYPE, newAppearance.eyeType.name)
+            .putString(KEY_THROAT_SPOTS, newAppearance.throatSpots.name)
+            .apply()
+    }
+
+    fun updateCareState(transform: (BudgieCareState) -> BudgieCareState): BudgieCareState {
+        val next = transform(_careState.value)
+        _careState.value = next
+        saveCareState(next)
+        return next
+    }
+
+    fun refreshVitals(nowMs: Long = System.currentTimeMillis()): BudgieCareState {
+        return updateCareState { BudgieSleepAndCareLogic.advanceVitals(it, nowMs) }
+    }
+
+    fun feedBird(nowMs: Long = System.currentTimeMillis()): BudgieCareState {
+        return updateCareState { BudgieSleepAndCareLogic.applyFeed(it, nowMs) }
+    }
+
+    fun waterBird(nowMs: Long = System.currentTimeMillis()): BudgieCareState {
+        return updateCareState { BudgieSleepAndCareLogic.applyWater(it, nowMs) }
+    }
+
+    fun petBird(nowMs: Long = System.currentTimeMillis()): BudgieCareState {
+        return updateCareState { BudgieSleepAndCareLogic.applyPet(it, nowMs) }
+    }
+
+    fun startDayNap(durationMinutes: Int = 15, nowMs: Long = System.currentTimeMillis()): BudgieCareState {
+        return updateCareState { BudgieSleepAndCareLogic.startDayNap(it, nowMs, durationMinutes) }
+    }
+
+    fun wakeFromNap(nowMs: Long = System.currentTimeMillis()): BudgieCareState {
+        return updateCareState { BudgieSleepAndCareLogic.wakeFromNap(it, nowMs) }
+    }
+
+    fun saveOverlayPosition(x: Int, y: Int) {
+        updateCareState { it.copy(overlayX = x, overlayY = y) }
+    }
+
+    private fun loadAppearance(): BudgieAppearance {
+        val default = BudgieCatalog.presets.first().appearance
+        return BudgieAppearance(
+            presetId = prefs.getString(KEY_PRESET_ID, default.presetId) ?: default.presetId,
+            headColor = prefs.getInt(KEY_HEAD_COLOR, default.headColor),
+            upperBodyColor = prefs.getInt(KEY_UPPER_COLOR, default.upperBodyColor),
+            lowerBodyColor = prefs.getInt(KEY_LOWER_COLOR, default.lowerBodyColor),
+            wingColor = prefs.getInt(KEY_WING_COLOR, default.wingColor),
+            tailColor = prefs.getInt(KEY_TAIL_COLOR, default.tailColor),
+            cheekColor = prefs.getInt(KEY_CHEEK_COLOR, default.cheekColor),
+            wingPattern = runCatching {
+                WingPattern.valueOf(prefs.getString(KEY_WING_PATTERN, default.wingPattern.name)!!)
+            }.getOrDefault(default.wingPattern),
+            cereType = runCatching {
+                CereType.valueOf(prefs.getString(KEY_CERE_TYPE, default.cereType.name)!!)
+            }.getOrDefault(default.cereType),
+            eyeType = runCatching {
+                EyeType.valueOf(prefs.getString(KEY_EYE_TYPE, default.eyeType.name)!!)
+            }.getOrDefault(default.eyeType),
+            throatSpots = runCatching {
+                ThroatSpotStyle.valueOf(prefs.getString(KEY_THROAT_SPOTS, default.throatSpots.name)!!)
+            }.getOrDefault(default.throatSpots)
+        )
+    }
+
+    private fun loadCareState(): BudgieCareState {
+        val now = System.currentTimeMillis()
+        val raw = BudgieCareState(
+            name = prefs.getString(KEY_NAME, "Maviş") ?: "Maviş",
+            hunger = prefs.getFloat(KEY_HUNGER, 0.85f),
+            thirst = prefs.getFloat(KEY_THIRST, 0.85f),
+            happiness = prefs.getFloat(KEY_HAPPINESS, 0.90f),
+            energy = prefs.getFloat(KEY_ENERGY, 0.92f),
+            lastUpdatedMs = prefs.getLong(KEY_LAST_UPDATED, now),
+            napUntilMs = prefs.getLong(KEY_NAP_UNTIL, 0L),
+            sleepStartHour = prefs.getInt(KEY_SLEEP_START, 22),
+            sleepEndHour = prefs.getInt(KEY_SLEEP_END, 7),
+            daytimeNapsEnabled = prefs.getBoolean(KEY_DAY_NAPS, true),
+            nightQuietMode = prefs.getBoolean(KEY_NIGHT_QUIET, true),
+            careNotificationsEnabled = prefs.getBoolean(KEY_CARE_NOTIF, true),
+            soundVolume = prefs.getFloat(KEY_VOLUME, 0.85f),
+            overlaySizeScale = prefs.getFloat(KEY_OVERLAY_SCALE, 1.0f),
+            overlayX = prefs.getInt(KEY_OVERLAY_X, 60),
+            overlayY = prefs.getInt(KEY_OVERLAY_Y, 360)
+        )
+        return BudgieSleepAndCareLogic.advanceVitals(raw, now)
+    }
+
+    private fun saveCareState(state: BudgieCareState) {
+        prefs.edit()
+            .putString(KEY_NAME, state.name)
+            .putFloat(KEY_HUNGER, state.hunger)
+            .putFloat(KEY_THIRST, state.thirst)
+            .putFloat(KEY_HAPPINESS, state.happiness)
+            .putFloat(KEY_ENERGY, state.energy)
+            .putLong(KEY_LAST_UPDATED, state.lastUpdatedMs)
+            .putLong(KEY_NAP_UNTIL, state.napUntilMs)
+            .putInt(KEY_SLEEP_START, state.sleepStartHour)
+            .putInt(KEY_SLEEP_END, state.sleepEndHour)
+            .putBoolean(KEY_DAY_NAPS, state.daytimeNapsEnabled)
+            .putBoolean(KEY_NIGHT_QUIET, state.nightQuietMode)
+            .putBoolean(KEY_CARE_NOTIF, state.careNotificationsEnabled)
+            .putFloat(KEY_VOLUME, state.soundVolume)
+            .putFloat(KEY_OVERLAY_SCALE, state.overlaySizeScale)
+            .putInt(KEY_OVERLAY_X, state.overlayX)
+            .putInt(KEY_OVERLAY_Y, state.overlayY)
+            .apply()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "muhabbet_kusum_prefs"
+
+        private const val KEY_PRESET_ID = "preset_id"
+        private const val KEY_HEAD_COLOR = "head_color"
+        private const val KEY_UPPER_COLOR = "upper_color"
+        private const val KEY_LOWER_COLOR = "lower_color"
+        private const val KEY_WING_COLOR = "wing_color"
+        private const val KEY_TAIL_COLOR = "tail_color"
+        private const val KEY_CHEEK_COLOR = "cheek_color"
+        private const val KEY_WING_PATTERN = "wing_pattern"
+        private const val KEY_CERE_TYPE = "cere_type"
+        private const val KEY_EYE_TYPE = "eye_type"
+        private const val KEY_THROAT_SPOTS = "throat_spots"
+
+        private const val KEY_NAME = "bird_name"
+        private const val KEY_HUNGER = "hunger"
+        private const val KEY_THIRST = "thirst"
+        private const val KEY_HAPPINESS = "happiness"
+        private const val KEY_ENERGY = "energy"
+        private const val KEY_LAST_UPDATED = "last_updated"
+        private const val KEY_NAP_UNTIL = "nap_until"
+        private const val KEY_SLEEP_START = "sleep_start_hour"
+        private const val KEY_SLEEP_END = "sleep_end_hour"
+        private const val KEY_DAY_NAPS = "daytime_naps"
+        private const val KEY_NIGHT_QUIET = "night_quiet"
+        private const val KEY_CARE_NOTIF = "care_notif"
+        private const val KEY_VOLUME = "sound_volume"
+        private const val KEY_OVERLAY_SCALE = "overlay_scale"
+        private const val KEY_OVERLAY_X = "overlay_x"
+        private const val KEY_OVERLAY_Y = "overlay_y"
+
+        @Volatile
+        private var INSTANCE: BudgieRepository? = null
+
+        fun getInstance(context: Context): BudgieRepository {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: BudgieRepository(context).also { INSTANCE = it }
+            }
+        }
+    }
+}

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Branch -->
+    <path
+        android:fillColor="#7B553A"
+        android:pathData="M24,80 Q54,75 84,81 L83,86 Q54,81 25,85 Z" />
+    <!-- Tail -->
+    <path
+        android:fillColor="#1E5F9E"
+        android:pathData="M58,68 L74,90 L66,92 L52,72 Z" />
+    <!-- Body -->
+    <path
+        android:fillColor="#48B84E"
+        android:pathData="M42,42 C32,52 34,74 52,77 C64,78 72,66 68,52 C65,42 54,36 42,42 Z" />
+    <!-- Wing -->
+    <path
+        android:fillColor="#2D7E39"
+        android:pathData="M50,48 C62,48 70,58 68,72 C58,72 48,64 50,48 Z" />
+    <!-- Head -->
+    <path
+        android:fillColor="#F9E04B"
+        android:pathData="M49,25 C39,25 34,33 36,42 C38,48 47,50 56,47 C62,44 63,34 58,28 C55,26 52,25 49,25 Z" />
+    <!-- Cheek patch -->
+    <path
+        android:fillColor="#4A5BD4"
+        android:pathData="M47,42 C50,41 53,43 52,46 C50,47 47,45 47,42 Z" />
+    <!-- Cere -->
+    <path
+        android:fillColor="#3A86E8"
+        android:pathData="M35,36 C37,35 39,36 39,39 C37,40 34,39 35,36 Z" />
+    <!-- Beak -->
+    <path
+        android:fillColor="#D9C89E"
+        android:pathData="M35,38 C32,39 32,44 36,45 C38,44 38,40 35,38 Z" />
+    <!-- Eye -->
+    <path
+        android:fillColor="#1A1A1A"
+        android:pathData="M43,34 A2.6,2.6 0 1,1 42.99,34 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M43.8,33.2 A0.9,0.9 0 1,1 43.79,33.2 Z" />
+</vector>
