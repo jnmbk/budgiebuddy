@@ -130,7 +130,7 @@ data class BudgieCareState(
     val daytimeNapsEnabled: Boolean = true,
     val nightQuietMode: Boolean = true,
     val careNotificationsEnabled: Boolean = true,
-    val soundVolume: Float = 0.85f,
+    val soundVolume: Float = 0.55f,
     val overlaySizeScale: Float = 1.0f, // 0.8 = small, 1.0 = medium, 1.25 = large
     val overlayX: Int = 60,
     val overlayY: Int = 360

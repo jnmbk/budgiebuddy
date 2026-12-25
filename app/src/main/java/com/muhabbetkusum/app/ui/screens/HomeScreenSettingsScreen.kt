@@ -188,7 +188,7 @@ fun HomeScreenSettingsScreen(
                     Icon(Icons.Rounded.Widgets, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Text("Ana Ekran Widget'ı", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Tek dokunuşla yem, su ve ötüş kartı ekler.",
+                        "Dokununca canlanıp öter; kesintisiz hareket için Yüzen Kuş veya Duvar Kağıdı seç.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

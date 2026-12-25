@@ -137,7 +137,7 @@ class BudgieRepository private constructor(context: Context) {
             daytimeNapsEnabled = prefs.getBoolean(KEY_DAY_NAPS, true),
             nightQuietMode = prefs.getBoolean(KEY_NIGHT_QUIET, true),
             careNotificationsEnabled = prefs.getBoolean(KEY_CARE_NOTIF, true),
-            soundVolume = prefs.getFloat(KEY_VOLUME, 0.85f),
+            soundVolume = prefs.getFloat(KEY_VOLUME, 0.55f),
             overlaySizeScale = prefs.getFloat(KEY_OVERLAY_SCALE, 1.0f),
             overlayX = prefs.getInt(KEY_OVERLAY_X, 60),
             overlayY = prefs.getInt(KEY_OVERLAY_Y, 360)

@@ -14,12 +14,19 @@ import com.muhabbetkusum.app.audio.BudgieSoundType
 import com.muhabbetkusum.app.data.BudgieRepository
 import com.muhabbetkusum.app.engine.BudgieSleepAndCareLogic
 import com.muhabbetkusum.app.model.BudgieBehavior
+import com.muhabbetkusum.app.model.BudgieCareState
 import com.muhabbetkusum.app.model.BudgiePose
 import com.muhabbetkusum.app.render.RealisticBudgieRenderer
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
 
 /**
- * Android Home Screen Widget displaying the user's customized realistic budgerigar
- * with live sleep/nap/hunger/thirst visual state and 1-tap Öt, Sev, Yem, Su actions.
+ * Interactive Android Home Screen Widget displaying the user's customized realistic 3D budgerigar.
+ *
+ * Uses goAsync() + multi-frame flipbook bursts + reliable MediaPlayer audio on USAGE_MEDIA
+ * so tapping the bird or Öt / Sev / Yem / Su buttons produces visible live animation and sound
+ * directly on the home screen! (Tapping the bird's name opens the full app.)
  */
 class BudgieAppWidgetProvider : AppWidgetProvider() {
 
@@ -28,57 +35,136 @@ class BudgieAppWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        updateWidgetsInternal(context, appWidgetManager, appWidgetIds, highlightBehavior = null)
+        updateWidgetsToIdle(context, appWidgetManager, appWidgetIds)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         val action = intent.action ?: return
-        val repo = BudgieRepository.getInstance(context)
-        val care = repo.refreshVitals()
-        val isNight = BudgieSleepAndCareLogic.isNightSleepNow(care)
+        if (action !in setOf(ACTION_CHIRP, ACTION_PET, ACTION_FEED, ACTION_WATER)) return
 
-        val (behavior, sound) = when (action) {
-            ACTION_CHIRP -> {
-                if (isNight) BudgieBehavior.NIGHT_SLEEP to BudgieSoundType.SLEEPY_MURMUR
-                else {
-                    if (BudgieSleepAndCareLogic.isDayNapActive(care)) repo.wakeFromNap()
-                    BudgieBehavior.HEAD_BOB to BudgieSoundType.CHIRP_CONTACT
+        val appCtx = context.applicationContext
+        val pendingResult = goAsync()
+
+        Thread {
+            try {
+                val repo = BudgieRepository.getInstance(appCtx)
+                val care = repo.refreshVitals()
+                val isNight = BudgieSleepAndCareLogic.isNightSleepNow(care)
+
+                val (behavior, sound, statusLabel) = when (action) {
+                    ACTION_CHIRP -> {
+                        if (isNight) {
+                            Triple(BudgieBehavior.NIGHT_SLEEP, BudgieSoundType.SLEEPY_MURMUR, "Uykulu...")
+                        } else {
+                            if (BudgieSleepAndCareLogic.isDayNapActive(care)) repo.wakeFromNap()
+                            Triple(BudgieBehavior.HEAD_BOB, BudgieSoundType.CHIRP_CONTACT, "Cik cik!")
+                        }
+                    }
+                    ACTION_PET -> {
+                        repo.petBird()
+                        if (isNight) {
+                            Triple(BudgieBehavior.NIGHT_SLEEP, BudgieSoundType.BEAK_GRIND, "Huzurlu")
+                        } else {
+                            Triple(BudgieBehavior.PETTING_BLISS, BudgieSoundType.PET_PURR, "Sevindi")
+                        }
+                    }
+                    ACTION_FEED -> {
+                        repo.feedBird()
+                        Triple(BudgieBehavior.EAT_SEEDS, BudgieSoundType.SEED_EAT, "Yem yiyor")
+                    }
+                    ACTION_WATER -> {
+                        repo.waterBird()
+                        Triple(BudgieBehavior.DRINK_WATER, BudgieSoundType.WATER_DRINK, "Su içiyor")
+                    }
+                    else -> return@Thread
                 }
+
+                // Play audio reliably on Media stream
+                BudgieSoundEngine.playOneShotOnMediaStream(
+                    context = appCtx,
+                    type = sound,
+                    volume = care.soundVolume,
+                    isNightQuiet = isNight && care.nightQuietMode
+                )
+
+                val mgr = AppWidgetManager.getInstance(appCtx)
+                val ids = mgr.getAppWidgetIds(ComponentName(appCtx, BudgieAppWidgetProvider::class.java))
+                if (ids.isEmpty()) return@Thread
+
+                val updatedCare = repo.careState.value
+                val frames = buildInteractionFrames(behavior, isNight)
+
+                for (pose in frames) {
+                    renderAndPushWidgets(appCtx, mgr, ids, updatedCare, statusLabel, pose)
+                    Thread.sleep(270L)
+                }
+
+                // Settle back cleanly into current idle/sleep posture
+                updateWidgetsToIdle(appCtx, mgr, ids)
+            } catch (_: Throwable) {
+                // Keep widget resilient against process interruption
+            } finally {
+                pendingResult.finish()
             }
-            ACTION_PET -> {
-                repo.petBird()
-                if (isNight) BudgieBehavior.NIGHT_SLEEP to BudgieSoundType.BEAK_GRIND
-                else BudgieBehavior.PETTING_BLISS to BudgieSoundType.PET_PURR
+        }.start()
+    }
+
+    private fun buildInteractionFrames(behavior: BudgieBehavior, isNight: Boolean): List<BudgiePose> {
+        return (0..5).map { idx ->
+            val p = idx / 5f
+            val t = idx * 0.32f
+            when (behavior) {
+                BudgieBehavior.HEAD_BOB -> BudgiePose(
+                    behavior = BudgieBehavior.HEAD_BOB,
+                    timeSec = t,
+                    headOffsetY = sin(idx * 2.1f) * 10f,
+                    headTiltDeg = sin(idx * 1.8f) * 11f,
+                    beakOpen = if (idx % 2 == 0) 0.52f else 0.14f,
+                    eyePinAmount = if (idx % 2 == 0) 0.9f else 0.45f,
+                    tailWagDeg = sin(idx * 2.0f) * 8f
+                )
+                BudgieBehavior.PETTING_BLISS -> BudgiePose(
+                    behavior = BudgieBehavior.PETTING_BLISS,
+                    timeSec = t,
+                    fluffAmount = 0.55f + 0.15f * sin(p * PI.toFloat()),
+                    cheekFluff = 0.92f,
+                    drowsiness = 0.96f,
+                    headTiltDeg = -9f + sin(idx * 1.5f) * 4f,
+                    headOffsetY = 5f,
+                    pettingIntensity = 1f
+                )
+                BudgieBehavior.EAT_SEEDS -> BudgiePose(
+                    behavior = BudgieBehavior.EAT_SEEDS,
+                    timeSec = t,
+                    eatProgress = 1f,
+                    beakOpen = if (idx % 2 == 0) 0.35f else 0.08f,
+                    headOffsetX = -9f,
+                    headOffsetY = 10f + abs(sin(idx * 2.2f)) * 8f
+                )
+                BudgieBehavior.DRINK_WATER -> {
+                    val swallowing = idx >= 3
+                    BudgiePose(
+                        behavior = BudgieBehavior.DRINK_WATER,
+                        timeSec = t,
+                        drinkProgress = 1f,
+                        headTiltDeg = if (swallowing) 20f else -4f,
+                        headOffsetY = if (swallowing) -6f else 14f,
+                        headOffsetX = if (swallowing) 0f else -9f,
+                        beakOpen = 0.22f
+                    )
+                }
+                else -> BudgiePose(
+                    behavior = BudgieBehavior.NIGHT_SLEEP,
+                    timeSec = t,
+                    fluffAmount = 0.9f,
+                    oneFootTuck = 1f,
+                    drowsiness = 1f,
+                    sleepTuckAmount = if (idx in 1..3) 0.45f else 1f,
+                    isNightAmbiance = isNight
+                )
             }
-            ACTION_FEED -> {
-                repo.feedBird()
-                BudgieBehavior.EAT_SEEDS to BudgieSoundType.SEED_EAT
-            }
-            ACTION_WATER -> {
-                repo.waterBird()
-                BudgieBehavior.DRINK_WATER to BudgieSoundType.WATER_DRINK
-            }
-            else -> return
         }
-
-        // Play quick audio response asynchronously
-        val engine = BudgieSoundEngine(context.applicationContext)
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            engine.play(
-                type = sound,
-                volume = care.soundVolume,
-                isNightQuiet = isNight && care.nightQuietMode,
-                minIntervalMs = 0L
-            )
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                engine.release()
-            }, 2600L)
-        }, 120L)
-
-        val mgr = AppWidgetManager.getInstance(context)
-        val ids = mgr.getAppWidgetIds(ComponentName(context, BudgieAppWidgetProvider::class.java))
-        updateWidgetsInternal(context, mgr, ids, highlightBehavior = behavior)
     }
 
     companion object {
@@ -91,49 +177,24 @@ class BudgieAppWidgetProvider : AppWidgetProvider() {
             val mgr = AppWidgetManager.getInstance(context)
             val ids = mgr.getAppWidgetIds(ComponentName(context, BudgieAppWidgetProvider::class.java))
             if (ids.isNotEmpty()) {
-                updateWidgetsInternal(context, mgr, ids, highlightBehavior = null)
+                updateWidgetsToIdle(context, mgr, ids)
             }
         }
 
-        private fun updateWidgetsInternal(
+        private fun updateWidgetsToIdle(
             context: Context,
             appWidgetManager: AppWidgetManager,
-            appWidgetIds: IntArray,
-            highlightBehavior: BudgieBehavior?
+            appWidgetIds: IntArray
         ) {
             val repo = BudgieRepository.getInstance(context)
-            val appearance = repo.appearance.value
             val care = repo.refreshVitals()
             val isNight = BudgieSleepAndCareLogic.isNightSleepNow(care)
             val isNap = BudgieSleepAndCareLogic.isDayNapActive(care)
 
             val (statusText, pose) = when {
-                highlightBehavior == BudgieBehavior.EAT_SEEDS -> "Yem yiyor" to BudgiePose(
-                    behavior = BudgieBehavior.EAT_SEEDS,
-                    eatProgress = 1f,
-                    beakOpen = 0.25f
-                )
-                highlightBehavior == BudgieBehavior.DRINK_WATER -> "Su içiyor" to BudgiePose(
-                    behavior = BudgieBehavior.DRINK_WATER,
-                    drinkProgress = 1f,
-                    headTiltDeg = 14f
-                )
-                highlightBehavior == BudgieBehavior.PETTING_BLISS -> "Sevindi" to BudgiePose(
-                    behavior = BudgieBehavior.PETTING_BLISS,
-                    fluffAmount = 0.55f,
-                    cheekFluff = 0.9f,
-                    drowsiness = 0.96f,
-                    pettingIntensity = 1f
-                )
-                highlightBehavior == BudgieBehavior.HEAD_BOB -> "Cik cik!" to BudgiePose(
-                    behavior = BudgieBehavior.HEAD_BOB,
-                    eyePinAmount = 0.85f,
-                    beakOpen = 0.45f,
-                    headTiltDeg = -8f
-                )
                 isNight -> "Uyuyor" to BudgiePose(
                     behavior = BudgieBehavior.NIGHT_SLEEP,
-                    fluffAmount = 0.9f,
+                    fluffAmount = 0.92f,
                     oneFootTuck = 1f,
                     drowsiness = 1f,
                     sleepTuckAmount = 1f,
@@ -161,10 +222,22 @@ class BudgieAppWidgetProvider : AppWidgetProvider() {
                 )
             }
 
+            renderAndPushWidgets(context, appWidgetManager, appWidgetIds, care, statusText, pose)
+        }
+
+        private fun renderAndPushWidgets(
+            context: Context,
+            appWidgetManager: AppWidgetManager,
+            appWidgetIds: IntArray,
+            care: BudgieCareState,
+            statusText: String,
+            pose: BudgiePose
+        ) {
+            val appearance = BudgieRepository.getInstance(context).appearance.value
             val renderer = RealisticBudgieRenderer()
             val birdBitmap = renderer.renderSnapshotBitmap(
-                width = 420,
-                height = 460,
+                width = 400,
+                height = 440,
                 appearance = appearance,
                 pose = pose,
                 drawPerch = true,
@@ -187,16 +260,24 @@ class BudgieAppWidgetProvider : AppWidgetProvider() {
                 )
             }
 
+            val chirpPi = actionPi(ACTION_CHIRP, 3001)
+            val petPi = actionPi(ACTION_PET, 3002)
+            val feedPi = actionPi(ACTION_FEED, 3003)
+            val waterPi = actionPi(ACTION_WATER, 3004)
+
             for (id in appWidgetIds) {
                 val views = RemoteViews(context.packageName, R.layout.widget_budgie).apply {
                     setTextViewText(R.id.widget_name, care.name)
                     setTextViewText(R.id.widget_status, statusText)
                     setImageViewBitmap(R.id.widget_bird_image, birdBitmap)
-                    setOnClickPendingIntent(R.id.widget_bird_image, openAppPi)
-                    setOnClickPendingIntent(R.id.widget_btn_chirp, actionPi(ACTION_CHIRP, 3001))
-                    setOnClickPendingIntent(R.id.widget_btn_pet, actionPi(ACTION_PET, 3002))
-                    setOnClickPendingIntent(R.id.widget_btn_feed, actionPi(ACTION_FEED, 3003))
-                    setOnClickPendingIntent(R.id.widget_btn_water, actionPi(ACTION_WATER, 3004))
+                    // Tapping bird name/status opens full app; tapping bird itself chirps & animates!
+                    setOnClickPendingIntent(R.id.widget_name, openAppPi)
+                    setOnClickPendingIntent(R.id.widget_status, openAppPi)
+                    setOnClickPendingIntent(R.id.widget_bird_image, chirpPi)
+                    setOnClickPendingIntent(R.id.widget_btn_chirp, chirpPi)
+                    setOnClickPendingIntent(R.id.widget_btn_pet, petPi)
+                    setOnClickPendingIntent(R.id.widget_btn_feed, feedPi)
+                    setOnClickPendingIntent(R.id.widget_btn_water, waterPi)
                 }
                 appWidgetManager.updateAppWidget(id, views)
             }
