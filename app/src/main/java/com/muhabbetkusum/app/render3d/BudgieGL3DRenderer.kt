@@ -75,7 +75,7 @@ class BudgieGL3DRenderer {
     private var glbUNormalMat = 0
     private var glbUCameraPos = 0
     private var glbUTexture = 0
-    private var glbUHeadRot = 0
+    private var glbUHeadEuler = 0
     private var glbUHeadTrans = 0
     private var glbUWingLRot = 0
     private var glbUWingRRot = 0
@@ -182,7 +182,7 @@ class BudgieGL3DRenderer {
         glbUNormalMat = GLES20.glGetUniformLocation(glbProgram, "uNormalMat")
         glbUCameraPos = GLES20.glGetUniformLocation(glbProgram, "uCameraPos")
         glbUTexture = GLES20.glGetUniformLocation(glbProgram, "uTexture")
-        glbUHeadRot = GLES20.glGetUniformLocation(glbProgram, "uHeadRot")
+        glbUHeadEuler = GLES20.glGetUniformLocation(glbProgram, "uHeadEuler")
         glbUHeadTrans = GLES20.glGetUniformLocation(glbProgram, "uHeadTrans")
         glbUWingLRot = GLES20.glGetUniformLocation(glbProgram, "uWingLRot")
         glbUWingRRot = GLES20.glGetUniformLocation(glbProgram, "uWingRRot")
@@ -387,14 +387,15 @@ class BudgieGL3DRenderer {
 
         val shudderX = pose.shudderOffsetX * 0.024f
 
+        val eatEase = sin(minOf(1f, pose.eatProgress * 2.2f) * PI.toFloat() * 0.5f)
+        val peckPulse = abs(sin(pose.timeSec * 14f))
+        val drinkCycle = (pose.timeSec * 1.15f) % 1f
+        val drinkSip = if (drinkCycle < 0.50f) sin((drinkCycle / 0.50f) * PI.toFloat()) else 0f
+        val drinkSwallow = if (drinkCycle >= 0.50f) sin(((drinkCycle - 0.50f) / 0.50f) * PI.toFloat()) else 0f
+
         val bodyPitch = when {
-            pose.eatProgress > 0.01f -> 24f * sin(minOf(1f, pose.eatProgress * 2.2f) * PI.toFloat() * 0.5f) +
-                8f * abs(sin(pose.timeSec * 16f)) * pose.eatProgress
-            pose.drinkProgress > 0.01f -> {
-                val cycle = (pose.timeSec * 1.15f) % 1f
-                if (cycle < 0.52f) 26f * sin((cycle / 0.52f) * PI.toFloat()) * pose.drinkProgress
-                else -12f * sin(((cycle - 0.52f) / 0.48f) * PI.toFloat()) * pose.drinkProgress
-            }
+            pose.eatProgress > 0.01f -> (25f + 6f * peckPulse) * eatEase
+            pose.drinkProgress > 0.01f -> (30f * drinkSip - 6f * drinkSwallow) * pose.drinkProgress
             pose.behavior == BudgieBehavior.FLY_TO_BRANCH ||
                 pose.behavior == BudgieBehavior.FLY_AWAY -> 22f
             else -> 0f
@@ -423,7 +424,7 @@ class BudgieGL3DRenderer {
             drawProceduralBudgie3D(appearance, pose, markingColor, breathX, breathY, breathZ)
         }
 
-        // Restore procedural shader for 3D bowls & floating love orbs
+        // Restore procedural shader for 3D bowls & floating love orbs aligned with bird's beak
         if (drawProps) {
             GLES20.glUseProgram(program)
             GLES20.glUniform3f(uCameraPos, camX, camY, camZ)
@@ -431,13 +432,27 @@ class BudgieGL3DRenderer {
             GLES20.glUniform1f(uNightMix, if (pose.isNightAmbiance) 1f else 0f)
 
             if (pose.eatProgress > 0.04f) {
-                drawPropBowl3D(isWater = false, progress = pose.eatProgress, timeSec = pose.timeSec)
+                drawPropBowl3D(
+                    isWater = false,
+                    progress = pose.eatProgress,
+                    worldOffsetX = worldOffsetX,
+                    worldOffsetY = worldOffsetY,
+                    worldOffsetZ = worldOffsetZ,
+                    facingYawDeg = facingYawDeg
+                )
             }
             if (pose.drinkProgress > 0.04f) {
-                drawPropBowl3D(isWater = true, progress = pose.drinkProgress, timeSec = pose.timeSec)
+                drawPropBowl3D(
+                    isWater = true,
+                    progress = pose.drinkProgress,
+                    worldOffsetX = worldOffsetX,
+                    worldOffsetY = worldOffsetY,
+                    worldOffsetZ = worldOffsetZ,
+                    facingYawDeg = facingYawDeg
+                )
             }
             if (pose.pettingIntensity > 0.08f) {
-                drawFloatingLoveOrbs3D(pose)
+                drawFloatingLoveOrbs3D(pose, worldOffsetX, worldOffsetY, worldOffsetZ)
             }
         }
     }
@@ -489,28 +504,37 @@ class BudgieGL3DRenderer {
         GLES20.glUniform1f(glbUOneFootTuck, pose.oneFootTuck)
         GLES20.glUniform1f(glbUWingStretch, pose.wingStretch)
 
-        // Head / Neck Articulation (smoothly skinned across neck so zero detachment!)
+        // Head / Neck Articulation (per-vertex SLERP angle rotation -> zero neck twist or collapse!)
         val preen = pose.preenProgress
         val sleepTuck = pose.sleepTuckAmount
-        val bobY = pose.headOffsetY * 0.0045f * (1f - sleepTuck)
-        val bobZ = -pose.headOffsetX * 0.0038f * (1f - sleepTuck)
+        val eatEase = sin(minOf(1f, pose.eatProgress * 2.2f) * PI.toFloat() * 0.5f)
+        val peckPulse = abs(sin(pose.timeSec * 14f))
+        val drinkCycle = (pose.timeSec * 1.15f) % 1f
+        val drinkSip = if (drinkCycle < 0.50f) sin((drinkCycle / 0.50f) * PI.toFloat()) else 0f
+        val drinkSwallow = if (drinkCycle >= 0.50f) sin(((drinkCycle - 0.50f) / 0.50f) * PI.toFloat()) else 0f
+        val activeFeed = maxOf(pose.eatProgress, pose.drinkProgress)
+
+        val bobY = pose.headOffsetY * 0.0045f * (1f - sleepTuck) * (1f - activeFeed)
+        val bobZ = -pose.headOffsetX * 0.0038f * (1f - sleepTuck) * (1f - activeFeed)
 
         // Note: GLB rest pose already looks naturally ~14° toward viewer (-X), so rest yaw is 0°!
-        val headYaw = -preen * 78f +
-            sleepTuck * 128f +
-            sin(pose.timeSec * 0.65f) * 6.5f * (1f - sleepTuck)
-        val headPitch = preen * 32f +
-            sleepTuck * 18f +
-            (if (pose.drinkProgress > 0.05f && ((pose.timeSec * 1.15f) % 1f) >= 0.52f) -24f * pose.drinkProgress else 0f) +
-            pose.beakOpen * 4f
-        val headRoll = -pose.headTiltDeg * 0.85f * (1f - sleepTuck)
+        val headYaw = -preen * 70f +
+            sleepTuck * 108f +
+            sin(pose.timeSec * 0.65f) * 6.0f * (1f - sleepTuck) * (1f - activeFeed)
+        val headPitch = preen * 28f +
+            sleepTuck * 14f +
+            (16f + 8f * peckPulse) * eatEase +
+            (22f * drinkSip - 24f * drinkSwallow) * pose.drinkProgress +
+            pose.beakOpen * 3.5f * (1f - activeFeed)
+        val headRoll = -pose.headTiltDeg * 0.85f * (1f - sleepTuck) * (1f - activeFeed) - sleepTuck * 6f
 
-        setEulerMat3(glbUHeadRot, headYaw, headPitch, headRoll)
+        val degToRad = (PI / 180.0).toFloat()
+        GLES20.glUniform3f(glbUHeadEuler, headPitch * degToRad, headYaw * degToRad, headRoll * degToRad)
         GLES20.glUniform3f(
             glbUHeadTrans,
-            preen * -0.045f + sleepTuck * 0.025f,
-            bobY - preen * 0.06f - sleepTuck * 0.055f,
-            bobZ - preen * 0.035f - sleepTuck * 0.075f
+            preen * -0.04f + sleepTuck * 0.022f,
+            bobY - preen * 0.055f - sleepTuck * 0.062f - eatEase * 0.015f - drinkSip * pose.drinkProgress * 0.015f,
+            bobZ - preen * 0.030f - sleepTuck * 0.072f + eatEase * 0.020f + drinkSip * pose.drinkProgress * 0.020f
         )
 
         // Left (+X) & Right (-X) 3D Wing Flapping + Iconic Viewer-Side Wing Stretch
@@ -828,10 +852,20 @@ class BudgieGL3DRenderer {
         drawMesh(sphereMesh, PART_SOLID_FEATHER)
     }
 
-    private fun drawPropBowl3D(isWater: Boolean, progress: Float, timeSec: Float) {
+    private fun drawPropBowl3D(
+        isWater: Boolean,
+        progress: Float,
+        worldOffsetX: Float,
+        worldOffsetY: Float,
+        worldOffsetZ: Float,
+        facingYawDeg: Float
+    ) {
         val s = minOf(1f, progress * 2.4f)
+        // Positioned directly beneath the GLB bird's dipping beak tip (-0.078, -0.19, +0.69)
         Matrix.setIdentityM(modelMatrix, 0)
-        Matrix.translateM(modelMatrix, 0, -0.34f, -0.45f, 0.36f)
+        Matrix.translateM(modelMatrix, 0, worldOffsetX, worldOffsetY, worldOffsetZ)
+        Matrix.rotateM(modelMatrix, 0, facingYawDeg, 0f, 1f, 0f)
+        Matrix.translateM(modelMatrix, 0, -0.078f, -0.19f, 0.69f)
         Matrix.scaleM(modelMatrix, 0, s, s, s)
         if (isWater) {
             setColorUniform(uPrimaryColor, 0xFFF2F7FA.toInt())
@@ -843,7 +877,9 @@ class BudgieGL3DRenderer {
         drawMesh(bowlMesh, PART_CERAMIC)
 
         Matrix.setIdentityM(modelMatrix, 0)
-        Matrix.translateM(modelMatrix, 0, -0.34f, -0.46f, 0.36f)
+        Matrix.translateM(modelMatrix, 0, worldOffsetX, worldOffsetY, worldOffsetZ)
+        Matrix.rotateM(modelMatrix, 0, facingYawDeg, 0f, 1f, 0f)
+        Matrix.translateM(modelMatrix, 0, -0.078f, -0.205f, 0.69f)
         Matrix.scaleM(modelMatrix, 0, 0.155f * s, 0.025f * s, 0.155f * s)
         if (isWater) {
             setColorUniform(uPrimaryColor, 0xFF5FC5EE.toInt())
@@ -856,12 +892,17 @@ class BudgieGL3DRenderer {
         }
     }
 
-    private fun drawFloatingLoveOrbs3D(pose: BudgiePose) {
+    private fun drawFloatingLoveOrbs3D(
+        pose: BudgiePose,
+        worldOffsetX: Float,
+        worldOffsetY: Float,
+        worldOffsetZ: Float
+    ) {
         for (i in 0..2) {
             val p = (pose.timeSec * 0.85f + i * 0.33f) % 1f
-            val ox = -0.18f + i * 0.18f + sin(p * 6f + i) * 0.05f
-            val oy = 0.62f + p * 0.34f
-            val oz = 0.24f
+            val ox = worldOffsetX - 0.18f + i * 0.18f + sin(p * 6f + i) * 0.05f
+            val oy = worldOffsetY + 0.56f + p * 0.34f
+            val oz = worldOffsetZ + 0.24f
             val r = (0.032f * sin(p * PI.toFloat())).coerceAtLeast(0.004f)
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, ox, oy, oz)
@@ -1041,7 +1082,7 @@ class BudgieGL3DRenderer {
             uniform mat4 uModel;
             uniform mat3 uNormalMat;
 
-            uniform mat3 uHeadRot;
+            uniform vec3 uHeadEuler;
             uniform vec3 uHeadTrans;
             uniform mat3 uWingLRot;
             uniform mat3 uWingRRot;
@@ -1061,6 +1102,24 @@ class BudgieGL3DRenderer {
             varying vec2 vUv;
             varying vec4 vZoneA;
             varying vec4 vZoneB;
+
+            vec3 rotX(vec3 v, float a) {
+                float c = cos(a);
+                float s = sin(a);
+                return vec3(v.x, v.y * c - v.z * s, v.y * s + v.z * c);
+            }
+
+            vec3 rotY(vec3 v, float a) {
+                float c = cos(a);
+                float s = sin(a);
+                return vec3(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
+            }
+
+            vec3 rotZ(vec3 v, float a) {
+                float c = cos(a);
+                float s = sin(a);
+                return vec3(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
+            }
 
             void main() {
                 vec3 pos = aPos;
@@ -1084,7 +1143,7 @@ class BudgieGL3DRenderer {
                 pos = scaledChest;
 
                 // Head size morph & gentle feather fluff / petting cheek puff
-                vec3 headPivot = vec3(-0.02, 0.20, 0.16);
+                vec3 headPivot = vec3(-0.015, 0.17, 0.14);
                 pos = mix(pos, (pos - headPivot) * uHeadScale + headPivot, aRig.x);
 
                 float fluffPush = uFluff * 0.026 * (1.0 - wHard) * (1.0 - aRig.w * 0.7);
@@ -1118,11 +1177,18 @@ class BudgieGL3DRenderer {
                     nrm = normalize(mix(nrm, uTailRot * nrm, aRig.w));
                 }
 
-                // 4. Smooth 3D Head & Neck Articulation (curious tilt, bob, preen, night sleep head-tuck!)
+                // 4. Per-Vertex SLERP Angle Head/Neck Rotation (preserves full round neck volume at 108° sleep tuck!)
                 if (aRig.x > 0.001) {
-                    vec3 hPos = uHeadRot * (pos - headPivot) + headPivot + uHeadTrans;
-                    pos = mix(pos, hPos, aRig.x);
-                    nrm = normalize(mix(nrm, uHeadRot * nrm, aRig.x));
+                    float rw = aRig.x;
+                    vec3 relH = pos - headPivot;
+                    relH = rotZ(relH, uHeadEuler.z * rw);
+                    relH = rotX(relH, uHeadEuler.x * rw);
+                    relH = rotY(relH, uHeadEuler.y * rw);
+                    pos = relH + headPivot + uHeadTrans * rw;
+
+                    nrm = rotZ(nrm, uHeadEuler.z * rw);
+                    nrm = rotX(nrm, uHeadEuler.x * rw);
+                    nrm = normalize(rotY(nrm, uHeadEuler.y * rw));
                 }
 
                 // 5. Right (-X) Foot One-Foot Perch Tuck & Leg Stretch
@@ -1229,6 +1295,16 @@ class BudgieGL3DRenderer {
                 float wEye = vZoneB.z;
                 float wCheek = vZoneB.w;
 
+                // Pixel-accurate cere vs beak refinement (ensures 100% of bi-lobed blue cere recolors cleanly!)
+                if (vLocalPos.z > 0.355 && vLocalPos.y >= 0.312 && vLocalPos.y <= 0.428 &&
+                    vLocalPos.x >= -0.148 && vLocalPos.x <= 0.015) {
+                    float cereBlue = tex.b - tex.r;
+                    if (cereBlue > 0.032) {
+                        wCere = max(wCere, smoothstep(0.032, 0.092, cereBlue));
+                        wBeak *= smoothstep(0.085, 0.025, cereBlue);
+                    }
+                }
+
                 // 1. HEAD / MASK / CROWN / NAPE STRIPES
                 float headMarkFactor = markMask;
                 if (uWingPattern == 5) {
@@ -1288,12 +1364,13 @@ class BudgieGL3DRenderer {
                     specStrength = mix(specStrength, 0.24, wCheek);
                 }
 
-                // 6. FLESHY CERE (gender/age indicator above beak)
+                // 6. FLESHY CERE (gender/age indicator above beak — full bi-lobed coverage!)
                 if (wCere > 0.02) {
-                    vec3 cereCol = uCereColor * clamp(baseShade * 1.05, 0.32, 1.12);
-                    albedo = mix(albedo, cereCol, clamp(wCere, 0.0, 1.0));
-                    specStrength = mix(specStrength, 0.38, wCere);
-                    specPower = mix(specPower, 44.0, wCere);
+                    float cereBlend = clamp(wCere * 1.28, 0.0, 1.0);
+                    vec3 cereCol = uCereColor * clamp(baseShade * 1.04, 0.26, 1.12);
+                    albedo = mix(albedo, cereCol, cereBlend);
+                    specStrength = mix(specStrength, 0.38, cereBlend);
+                    specPower = mix(specPower, 44.0, cereBlend);
                 }
 
                 // 7. HOOKED KERATIN BEAK
