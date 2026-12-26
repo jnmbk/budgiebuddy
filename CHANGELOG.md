@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.1](https://github.com/jnmbk/budgiebuddy/compare/v1.3.0...v1.3.1) (2026-12-26)
+
+
+### Hata Düzeltmeleri
+
+* align seed/water bowls with GLB beak, eliminate sleep neck twist, and fix full cere recoloring ([374d806](https://github.com/jnmbk/budgiebuddy/commit/374d8061be4cc923d8dfabd929712c9adf915218))
+
 ## [1.3.0](https://github.com/jnmbk/budgiebuddy/compare/v1.2.0...v1.3.0) (2026-12-25)
 
 
