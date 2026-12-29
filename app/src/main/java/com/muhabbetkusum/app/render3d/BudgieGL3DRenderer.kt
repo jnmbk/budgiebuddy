@@ -398,6 +398,7 @@ class BudgieGL3DRenderer {
         val bodyPitch = when {
             pose.eatProgress > 0.01f -> (25f + 6f * peckPulse) * eatEase
             pose.drinkProgress > 0.01f -> (30f * drinkSip - 6f * drinkSwallow) * pose.drinkProgress
+            pose.scratchNeckProgress > 0.01f -> 10f * pose.scratchNeckProgress
             pose.behavior == BudgieBehavior.FLY_TO_BRANCH ||
                 pose.behavior == BudgieBehavior.FLY_AWAY -> 22f
             else -> 0f
@@ -428,7 +429,7 @@ class BudgieGL3DRenderer {
         }
 
         // Procedural shader for GLB open-mouth/tongue, scratching foot/leg, 3D bowls, and love orbs
-        val needsGlbDetail = usedGlb && (pose.beakOpen > 0.14f || pose.scratchNeckProgress > 0.04f)
+        val needsGlbDetail = usedGlb && (pose.beakOpen > 0.14f || pose.scratchNeckProgress > 0.02f)
         val needsProps = drawProps && (pose.eatProgress > 0.04f || pose.drinkProgress > 0.04f || pose.pettingIntensity > 0.08f)
         if (needsGlbDetail || needsProps) {
             GLES20.glUseProgram(program)
@@ -439,7 +440,7 @@ class BudgieGL3DRenderer {
             if (usedGlb && pose.beakOpen > 0.14f) {
                 drawGlbOpenMouthAndTongue3D(appearance, pose)
             }
-            if (usedGlb && pose.scratchNeckProgress > 0.04f) {
+            if (usedGlb && pose.scratchNeckProgress > 0.02f) {
                 drawGlbScratchingFootAndLeg3D(appearance, pose)
             }
 
@@ -516,8 +517,9 @@ class BudgieGL3DRenderer {
         GLES20.glUniform1f(glbUFluff, pose.fluffAmount)
         GLES20.glUniform1f(glbUCheekFluff, pose.cheekFluff)
         GLES20.glUniform1f(glbUTailFan, pose.tailFan)
-        // Tuck welded GLB -X foot neatly inside belly feathers during both ONE_FOOT_REST and SCRATCH_NECK
-        GLES20.glUniform1f(glbUOneFootTuck, maxOf(pose.oneFootTuck, pose.scratchNeckProgress))
+        // Smoothly tuck welded GLB -X foot completely inside belly as the articulated scratching leg lifts off perch!
+        val scratchFootHide = (pose.scratchNeckProgress / 0.10f).coerceIn(0f, 1f)
+        GLES20.glUniform1f(glbUOneFootTuck, maxOf(pose.oneFootTuck, scratchFootHide))
         GLES20.glUniform1f(glbUWingStretch, pose.wingStretch)
         GLES20.glUniform1f(glbUBeakOpen, pose.beakOpen)
 
@@ -525,7 +527,8 @@ class BudgieGL3DRenderer {
         val preen = pose.preenProgress
         val sleepTuck = pose.sleepTuckAmount
         val scratch = pose.scratchNeckProgress
-        val scratchRub = sin(pose.timeSec * 22f) * scratch * scratch
+        val scratchWiggle = ((scratch - 0.85f) / 0.15f).coerceIn(0f, 1f)
+        val scratchRub = sin(pose.timeSec * 38f) * scratchWiggle
         val yawnAmt = if (pose.behavior == BudgieBehavior.YAWNING) pose.beakOpen else 0f
         val eatEase = sin(minOf(1f, pose.eatProgress * 2.2f) * PI.toFloat() * 0.5f)
         val peckPulse = abs(sin(pose.timeSec * 14f))
@@ -541,24 +544,24 @@ class BudgieGL3DRenderer {
         // Note: GLB rest pose already looks naturally ~14° toward viewer (-X), so rest yaw is 0°!
         val headYaw = -preen * 70f +
             sleepTuck * 108f -
-            scratch * 18f +
+            scratch * 22f +
             sin(pose.timeSec * 0.65f) * 6.0f * idleMask
         val headPitch = preen * 28f +
             sleepTuck * 14f -
             yawnAmt * 15f +
-            scratch * 20f + scratchRub * 2.5f +
+            scratch * 24f + scratchRub * 2.2f +
             (16f + 8f * peckPulse) * eatEase +
             (22f * drinkSip - 24f * drinkSwallow) * pose.drinkProgress +
             pose.beakOpen * 2.5f * idleMask * (1f - yawnAmt)
         val headRoll = -pose.headTiltDeg * 0.85f * idleMask -
             sleepTuck * 6f +
             yawnAmt * 6f +
-            scratch * 26f + scratchRub * 2.2f
+            scratch * 28f + scratchRub * 2.5f
 
-        val headTx = preen * -0.04f + sleepTuck * 0.022f - scratch * 0.050f
-        val headTy = bobY - preen * 0.055f - sleepTuck * 0.062f + yawnAmt * 0.024f - scratch * 0.070f -
+        val headTx = preen * -0.04f + sleepTuck * 0.022f - scratch * 0.055f
+        val headTy = bobY - preen * 0.055f - sleepTuck * 0.062f + yawnAmt * 0.024f - scratch * 0.095f -
             eatEase * 0.015f - drinkSip * pose.drinkProgress * 0.015f
-        val headTz = bobZ - preen * 0.030f - sleepTuck * 0.072f + yawnAmt * 0.015f + scratch * 0.020f +
+        val headTz = bobZ - preen * 0.030f - sleepTuck * 0.072f + yawnAmt * 0.015f + scratch * 0.025f +
             eatEase * 0.020f + drinkSip * pose.drinkProgress * 0.020f
 
         val degToRad = (PI / 180.0).toFloat()
@@ -944,61 +947,116 @@ class BudgieGL3DRenderer {
     }
 
     /**
-     * Renders an unstretched 3D scaly bird leg (tarsus) and 3 curved toes emerging smoothly from
-     * the -X belly feathers up onto the tilted -X neck/cheek for authentic foot-to-neck scratching!
+     * Renders a constant-length 2-bone bent bird leg (feathered thigh + slender scaly tarsus)
+     * with compact curved zygodactyl toes that slowly lift off the perch toward the tilted neck
+     * and wiggle rapidly (~6 Hz) right against the cheek/neck feathers once arrived!
      */
     private fun drawGlbScratchingFootAndLeg3D(appearance: BudgieAppearance, pose: BudgiePose) {
-        val s = pose.scratchNeckProgress.coerceIn(0f, 1f)
-        val rubPhase = pose.timeSec * 22f
-        val rubAmp = s * s
-        val rubX = kotlin.math.cos(rubPhase) * 0.012f * rubAmp
-        val rubY = sin(rubPhase) * 0.036f * rubAmp
-        val rubZ = kotlin.math.cos(rubPhase) * 0.018f * rubAmp
+        val reach = pose.scratchNeckProgress.coerceIn(0f, 1f)
+        // Zero wiggling during the slow approach; fast crisp wiggling once foot reaches the neck!
+        val wiggle = ((reach - 0.85f) / 0.15f).coerceIn(0f, 1f)
+        val rubPhase = pose.timeSec * 38f
+        val rubX = kotlin.math.cos(rubPhase) * 0.007f * wiggle
+        val rubY = sin(rubPhase) * 0.024f * wiggle
+        val rubZ = kotlin.math.cos(rubPhase) * 0.018f * wiggle
 
-        // Hip emerges naturally from -X lower belly plumage; ankle arcs outward past chest to tilted neck!
-        val hipX = -0.175f; val hipY = -0.35f; val hipZ = 0.06f
-        val arcOutX = -sin(s * PI.toFloat()) * 0.05f
-        val ankleX = -0.175f + (-0.095f * s) + arcOutX + rubX
-        val ankleY = -0.46f + (0.575f * s) + rubY
-        val ankleZ = 0.02f + (0.245f * s) + rubZ
+        // Hip tucked cleanly inside lower belly; target ankle arcs slowly outward past flank to tilted cheek/neck
+        val hipX = -0.175f; val hipY = -0.310f; val hipZ = 0.020f
+        val arcOutX = -sin(reach * PI.toFloat()) * 0.068f
+        val arcOutZ = sin(reach * PI.toFloat()) * 0.042f
+        val targetX = -0.180f - 0.115f * reach + arcOutX + rubX
+        val targetY = -0.490f + 0.480f * reach + rubY
+        val targetZ = 0.020f + 0.225f * reach + arcOutZ + rubZ
 
+        // Analytical 2-bone IK with CONSTANT bone lengths (thigh L1=0.175, tarsus L2=0.255 -> never stretches!)
+        val l1 = 0.175f
+        val l2 = 0.255f
+        val dx = targetX - hipX
+        val dy = targetY - hipY
+        val dz = targetZ - hipZ
+        val rawDist = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(1e-4f)
+        val dist = rawDist.coerceIn(abs(l1 - l2) + 0.02f, l1 + l2 - 0.006f)
+        val ux = dx / rawDist; val uy = dy / rawDist; val uz = dz / rawDist
+
+        // Intertarsal joint (bird knee) bends naturally backward (-Z) and slightly outward (-X)
+        val bx = -0.22f - 0.30f * reach; val by = -0.25f; val bz = -0.92f
+        val dotBU = bx * ux + by * uy + bz * uz
+        var px = bx - dotBU * ux; var py = by - dotBU * uy; var pz = bz - dotBU * uz
+        val pLen = kotlin.math.sqrt(px * px + py * py + pz * pz).coerceAtLeast(1e-4f)
+        px /= pLen; py /= pLen; pz /= pLen
+
+        val along = (l1 * l1 - l2 * l2 + dist * dist) / (2f * dist)
+        val perp = kotlin.math.sqrt((l1 * l1 - along * along).coerceAtLeast(0f))
+        val kneeX = hipX + ux * along + px * perp
+        val kneeY = hipY + uy * along + py * perp
+        val kneeZ = hipZ + uz * along + pz * perp
+
+        val ankleX = hipX + ux * dist
+        val ankleY = hipY + uy * dist
+        val ankleZ = hipZ + uz * dist
+
+        // 1. Short feathered thigh segment (blends seamlessly with the bird's lower belly plumage)
+        setColorUniform(uPrimaryColor, appearance.lowerBodyColor)
+        setColorUniform(uSecondaryColor, shadeColor(appearance.lowerBodyColor, 0.72f))
+        drawBoneSegment3D(hipX, hipY, hipZ, kneeX, kneeY, kneeZ, radius = 0.021f, partType = PART_SOLID_FEATHER)
+
+        // 2. Slender scaly tarsus + compact ankle knuckle pad
         val isPink = appearance.eyeType == EyeType.RUBY_RED || appearance.wingPattern == WingPattern.PIED
         val footColor = if (isPink) 0xFFE8B4BA.toInt() else 0xFFB8C0C9.toInt()
         val footDark = shadeColor(footColor, 0.62f)
         setColorUniform(uPrimaryColor, footColor)
         setColorUniform(uSecondaryColor, footDark)
+        drawBoneSegment3D(kneeX, kneeY, kneeZ, ankleX, ankleY, ankleZ, radius = 0.0125f, partType = PART_FOOT)
 
-        // 1. Sleek 3D scaly tarsus leg segment connecting hip -> ankle
-        val dx = ankleX - hipX
-        val dy = ankleY - hipY
-        val dz = ankleZ - hipZ
-        val len = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(0.01f)
-        val midX = (hipX + ankleX) * 0.5f
-        val midY = (hipY + ankleY) * 0.5f
-        val midZ = (hipZ + ankleZ) * 0.5f
+        Matrix.setIdentityM(tempMatrix, 0)
+        Matrix.translateM(tempMatrix, 0, ankleX, ankleY, ankleZ)
+        Matrix.scaleM(tempMatrix, 0, 0.016f, 0.016f, 0.016f)
+        Matrix.multiplyMM(modelMatrix, 0, rootMatrix, 0, tempMatrix, 0)
+        drawMesh(sphereMesh, PART_FOOT)
+
+        // 3. Compact realistic zygodactyl toes (scale 0.50 -> exact size of real GLB toes!)
+        //    Transition smoothly from gripping down on perch (reach=0) to curling inward onto cheek (reach=1)
+        //    and flex rapidly during the wiggle phase!
+        for ((idx, spread) in listOf(-24f, 0f, 24f).withIndex()) {
+            val toeFlex = sin(rubPhase + idx * 0.9f) * 18f * wiggle
+            Matrix.setIdentityM(tempMatrix, 0)
+            Matrix.translateM(tempMatrix, 0, ankleX, ankleY, ankleZ)
+            Matrix.rotateM(tempMatrix, 0, 82f * reach + spread * 0.65f, 0f, 1f, 0f)
+            Matrix.rotateM(tempMatrix, 0, -28f * reach + toeFlex, 1f, 0f, 0f)
+            Matrix.rotateM(tempMatrix, 0, -52f * reach + spread * 0.55f, 0f, 0f, 1f)
+            Matrix.scaleM(tempMatrix, 0, 0.50f, 0.50f, 0.50f)
+            Matrix.multiplyMM(modelMatrix, 0, rootMatrix, 0, tempMatrix, 0)
+            drawMesh(toeMesh, PART_FOOT)
+        }
+        // Small opposing rear toe
+        Matrix.setIdentityM(tempMatrix, 0)
+        Matrix.translateM(tempMatrix, 0, ankleX, ankleY, ankleZ)
+        Matrix.rotateM(tempMatrix, 0, 180f + 40f * reach, 0f, 1f, 0f)
+        Matrix.rotateM(tempMatrix, 0, 22f * reach - sin(rubPhase) * 12f * wiggle, 1f, 0f, 0f)
+        Matrix.scaleM(tempMatrix, 0, 0.40f, 0.40f, 0.40f)
+        Matrix.multiplyMM(modelMatrix, 0, rootMatrix, 0, tempMatrix, 0)
+        drawMesh(toeMesh, PART_FOOT)
+    }
+
+    private fun drawBoneSegment3D(
+        x0: Float, y0: Float, z0: Float,
+        x1: Float, y1: Float, z1: Float,
+        radius: Float,
+        partType: Int
+    ) {
+        val dx = x1 - x0; val dy = y1 - y0; val dz = z1 - z0
+        val len = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(0.005f)
         val yawDeg = Math.toDegrees(kotlin.math.atan2(dx.toDouble(), dz.toDouble())).toFloat()
         val horiz = kotlin.math.sqrt(dx * dx + dz * dz)
         val tiltFromUpDeg = Math.toDegrees(kotlin.math.atan2(horiz.toDouble(), dy.toDouble())).toFloat()
 
         Matrix.setIdentityM(tempMatrix, 0)
-        Matrix.translateM(tempMatrix, 0, midX, midY, midZ)
+        Matrix.translateM(tempMatrix, 0, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f, (z0 + z1) * 0.5f)
         Matrix.rotateM(tempMatrix, 0, yawDeg, 0f, 1f, 0f)
         Matrix.rotateM(tempMatrix, 0, tiltFromUpDeg, 1f, 0f, 0f)
-        Matrix.scaleM(tempMatrix, 0, 0.022f, len * 0.52f, 0.022f)
+        Matrix.scaleM(tempMatrix, 0, radius, len * 0.52f, radius)
         Matrix.multiplyMM(modelMatrix, 0, rootMatrix, 0, tempMatrix, 0)
-        drawMesh(sphereMesh, PART_FOOT)
-
-        // 2. Three curved scaly toes splayed inward right onto the neck/cheek feathers!
-        for (toeSpread in listOf(-24f, 0f, 24f)) {
-            Matrix.setIdentityM(tempMatrix, 0)
-            Matrix.translateM(tempMatrix, 0, ankleX, ankleY + 0.012f, ankleZ)
-            Matrix.rotateM(tempMatrix, 0, 62f + toeSpread * 0.5f, 0f, 1f, 0f)
-            Matrix.rotateM(tempMatrix, 0, -35f + sin(rubPhase) * 10f * rubAmp, 1f, 0f, 0f)
-            Matrix.rotateM(tempMatrix, 0, -58f + toeSpread, 0f, 0f, 1f)
-            Matrix.scaleM(tempMatrix, 0, 1.05f, 1.05f, 1.05f)
-            Matrix.multiplyMM(modelMatrix, 0, rootMatrix, 0, tempMatrix, 0)
-            drawMesh(toeMesh, PART_FOOT)
-        }
+        drawMesh(sphereMesh, partType)
     }
 
     private fun drawPropBowl3D(
@@ -1349,12 +1407,12 @@ class BudgieGL3DRenderer {
                     nrm = normalize(rotY(nrm, uHeadEuler.y * rw));
                 }
 
-                // 5. Right (-X) Foot One-Foot Perch Tuck & Leg Stretch
+                // 5. Right (-X) Foot One-Foot Perch Tuck (cleanly inside belly feathers) & Leg Stretch
                 float wRightFoot = wFoot * step(aPos.x, 0.0);
                 if (wRightFoot > 0.001) {
-                    vec3 footDelta = vec3(0.02, 0.16, -0.03) * uOneFootTuck +
-                                     vec3(-0.06, -0.08, -0.22) * uWingStretch;
-                    pos += footDelta * wRightFoot;
+                    vec3 tuckTarget = vec3(-0.14, -0.32, -0.02);
+                    pos = mix(pos, tuckTarget, uOneFootTuck * 0.90 * wRightFoot);
+                    pos += vec3(-0.06, -0.08, -0.22) * uWingStretch * wRightFoot;
                 }
 
                 vec4 worldPos = uModel * vec4(pos, 1.0);

@@ -200,15 +200,19 @@ class BudgieLogicTest {
         assertTrue("Index count must be positive multiple of 3", iCount > 15_000 && iCount % 3 == 0)
         assertEquals(16 + vCount * 80 + iCount * 2, bytes.size)
 
-        // Verify sample vertices have finite coordinates and valid zone/rig weights
+        // Verify sample vertices have finite coordinates and zero unmarked foot/claw tips below y = -0.435
         val vBuf = java.nio.ByteBuffer.wrap(bytes, 16, vCount * 80).order(java.nio.ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
-        for (i in 0 until vCount step 97) {
+        for (i in 0 until vCount) {
             val base = i * 20
             val x = vBuf.get(base)
             val y = vBuf.get(base + 1)
             val z = vBuf.get(base + 2)
+            val wCereOrNegFoot = vBuf.get(base + 12)
             assertTrue("Vertex position must be finite", x.isFinite() && y.isFinite() && z.isFinite())
             assertTrue("Stub X should be removed (|x| <= 0.40)", kotlin.math.abs(x) <= 0.40f)
+            if (y < -0.435f && z > -0.165f && kotlin.math.abs(x) > 0.06f) {
+                assertTrue("All foot/claw vertices below y=-0.435 must be marked wFoot=1", wCereOrNegFoot < -0.5f)
+            }
         }
     }
 
@@ -226,16 +230,19 @@ class BudgieLogicTest {
         }
         assertTrue("Yawning should open beak wide to reveal tongue", maxBeakOpen > 0.90f)
 
-        // Neck scratching raises foot smoothly and fluffs cheek
+        // Neck scratching approaches slowly first, then holds at peak for rapid wiggling
         engine.triggerBehavior(BudgieBehavior.SCRATCH_NECK, playSound = false)
+        var earlyScratch = 0f
         var maxScratch = 0f
         var maxCheek = 0f
-        repeat(35) {
+        repeat(45) { idx ->
             val pose = engine.step(0.05f, care)
+            if (idx == 6) earlyScratch = pose.scratchNeckProgress
             if (pose.scratchNeckProgress > maxScratch) maxScratch = pose.scratchNeckProgress
             if (pose.cheekFluff > maxCheek) maxCheek = pose.cheekFluff
         }
-        assertTrue("SCRATCH_NECK should raise foot smoothly", maxScratch > 0.85f)
+        assertTrue("Foot should lift slowly at start (early=$earlyScratch)", earlyScratch in 0.02f..0.40f)
+        assertTrue("SCRATCH_NECK should reach full neck contact", maxScratch > 0.90f)
         assertTrue("SCRATCH_NECK should fluff cheek feathers", maxCheek > 0.60f)
     }
 

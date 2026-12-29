@@ -88,7 +88,7 @@ class BudgieBehaviorEngine(
             BudgieBehavior.FLY_TO_BRANCH -> 1.35f
             BudgieBehavior.FLY_AWAY -> 1.25f
             BudgieBehavior.YAWNING -> 2.35f
-            BudgieBehavior.SCRATCH_NECK -> 2.85f
+            BudgieBehavior.SCRATCH_NECK -> 3.40f
             BudgieBehavior.BEAK_GRINDING -> 2.6f
             BudgieBehavior.EAT_SEEDS -> 3.4f
             BudgieBehavior.DRINK_WATER -> 3.2f
@@ -469,17 +469,28 @@ class BudgieBehaviorEngine(
                 targetFluff = 0.28f * env
             }
             BudgieBehavior.SCRATCH_NECK -> {
-                // Authentic budgerigar neck scratch: tilts head down toward raised foot & rubs neck feathers!
-                val env = when {
-                    p < 0.18f -> sin((p / 0.18f) * PI.toFloat() * 0.5f)
-                    p < 0.82f -> 1f
-                    else -> sin(((1f - p) / 0.18f) * PI.toFloat() * 0.5f)
+                // Phase 1 (0..36%): slow gentle foot approach toward lowered tilted neck
+                // Phase 2 (36..80%): foot stays on neck and wiggles rapidly (~6 Hz)
+                // Phase 3 (80..100%): smooth gentle lowering back to the perch
+                val approach = when {
+                    p < 0.36f -> {
+                        val t = p / 0.36f
+                        t * t * (3f - 2f * t)
+                    }
+                    p < 0.80f -> 1f
+                    else -> {
+                        val t = (1f - p) / 0.20f
+                        t * t * (3f - 2f * t)
+                    }
                 }
-                targetScratchNeck = env
-                targetFluff = 0.36f * env
-                targetCheekFluff = 0.75f * env
-                targetDrowsy = 0.78f * env
-                headTilt = -18f * env + sin(behaviorElapsedSec * 22f) * 2.5f * env
+                val wiggle = if (p in 0.34f..0.80f) {
+                    sin(((p - 0.34f) / 0.46f).coerceIn(0f, 1f) * PI.toFloat()).coerceAtLeast(0f).let { minOf(1f, it * 3.5f) }
+                } else 0f
+                targetScratchNeck = approach
+                targetFluff = 0.34f * approach
+                targetCheekFluff = 0.78f * approach
+                targetDrowsy = 0.84f * approach
+                headTilt = -18f * approach + sin(behaviorElapsedSec * 36f) * 2.2f * wiggle
             }
             BudgieBehavior.BEAK_GRINDING -> {
                 targetFluff = 0.62f
@@ -531,7 +542,7 @@ class BudgieBehaviorEngine(
         smoothFluff += (targetFluff - smoothFluff) * lerp
         smoothCheekFluff += (targetCheekFluff - smoothCheekFluff) * lerp
         smoothOneFoot += (targetOneFoot - smoothOneFoot) * (dt * 4.5f).coerceAtMost(1f)
-        smoothScratchNeck += (targetScratchNeck - smoothScratchNeck) * (dt * 7.5f).coerceAtMost(1f)
+        smoothScratchNeck += (targetScratchNeck - smoothScratchNeck) * (dt * 10.0f).coerceAtMost(1f)
         smoothSleepTuck += (targetSleepTuck - smoothSleepTuck) * (dt * 2.8f).coerceAtMost(1f)
         smoothDrowsy += (targetDrowsy - smoothDrowsy) * lerp
         smoothPreen += (targetPreen - smoothPreen) * lerp
