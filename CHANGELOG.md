@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/jnmbk/budgiebuddy/compare/v1.3.1...v1.4.0) (2026-12-29)
+
+
+### Yeni Özellikler
+
+* add 3D open-beak yawning with visible tongue, foot-to-neck scratching, and turn-based companion eating/drinking ([e5e3884](https://github.com/jnmbk/budgiebuddy/commit/e5e38842c05dbcbb41889787c9a11285285dfe61))
+
 ## [1.3.1](https://github.com/jnmbk/budgiebuddy/compare/v1.3.0...v1.3.1) (2026-12-26)
 
 
