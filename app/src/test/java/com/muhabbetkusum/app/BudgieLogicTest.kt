@@ -9,6 +9,7 @@ import com.muhabbetkusum.app.model.BudgieCareState
 import com.muhabbetkusum.app.model.BudgieCatalog
 import com.muhabbetkusum.app.model.MutationCategory
 import com.muhabbetkusum.app.model.ScreenOffNotificationMode
+import com.muhabbetkusum.app.render3d.BudgieGL3DRenderer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -331,5 +332,95 @@ class BudgieLogicTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun oneFootSleepAndRest_centersStandingFootWithoutAffectingNeckScratch() {
+        // Pure weight mapping: full centering reached by 0.85 (BEAK_GRINDING..NIGHT_SLEEP), zero when idle/scratching
+        assertEquals(0f, BudgieGL3DRenderer.computeStandingFootCenter(0f), 1e-4f)
+        assertEquals(0.5f, BudgieGL3DRenderer.computeStandingFootCenter(0.425f), 1e-3f)
+        assertEquals(1f, BudgieGL3DRenderer.computeStandingFootCenter(0.85f), 1e-4f)
+        assertEquals(1f, BudgieGL3DRenderer.computeStandingFootCenter(1f), 1e-4f)
+
+        // Neck scratch hides the welded -X foot without shifting the standing +X foot to sleep-center
+        assertEquals(1f, BudgieGL3DRenderer.computeRightFootTuck(oneFootTuck = 0f, scratchNeckProgress = 0.25f), 1e-4f)
+        assertEquals(0f, BudgieGL3DRenderer.computeStandingFootCenter(oneFootTuck = 0f), 1e-4f)
+
+        val care = BudgieCareState(sleepStartHour = 23, sleepEndHour = 23)
+        for (behavior in listOf(
+            BudgieBehavior.NIGHT_SLEEP,
+            BudgieBehavior.DAY_NAP,
+            BudgieBehavior.ONE_FOOT_REST,
+            BudgieBehavior.BEAK_GRINDING
+        )) {
+            val engine = BudgieBehaviorEngine()
+            if (behavior == BudgieBehavior.NIGHT_SLEEP) {
+                engine.forceNightPreview = true
+            } else {
+                engine.triggerBehavior(behavior, playSound = false)
+            }
+            val activeCare = if (behavior == BudgieBehavior.DAY_NAP) {
+                care.copy(napUntilMs = System.currentTimeMillis() + 60_000L)
+            } else {
+                care
+            }
+            var pose = engine.step(0.05f, activeCare)
+            repeat(35) { pose = engine.step(0.05f, activeCare) }
+            assertEquals(
+                "$behavior should fully center standing foot under body",
+                1f,
+                BudgieGL3DRenderer.computeStandingFootCenter(pose.oneFootTuck),
+                0.02f
+            )
+            assertEquals(
+                "$behavior should fully tuck right foot into belly",
+                1f,
+                BudgieGL3DRenderer.computeRightFootTuck(pose.oneFootTuck, pose.scratchNeckProgress),
+                0.02f
+            )
+        }
+
+        // Verify SCRATCH_NECK keeps standing foot uncentered while hiding right foot
+        val scratchEngine = BudgieBehaviorEngine()
+        scratchEngine.triggerBehavior(BudgieBehavior.SCRATCH_NECK, playSound = false)
+        var scratchPose = scratchEngine.step(0.05f, care)
+        repeat(25) { scratchPose = scratchEngine.step(0.05f, care) }
+        assertEquals(0f, BudgieGL3DRenderer.computeStandingFootCenter(scratchPose.oneFootTuck), 1e-4f)
+        assertEquals(1f, BudgieGL3DRenderer.computeRightFootTuck(scratchPose.oneFootTuck, scratchPose.scratchNeckProgress), 1e-4f)
+    }
+
+    @Test
+    fun glbAssetModel_standingFootCenteringMatchesMeshSymmetry() {
+        val modelFile = java.io.File("src/main/assets/budgie_model.bm3d")
+        val bytes = modelFile.readBytes()
+        val hdr = java.nio.ByteBuffer.wrap(bytes, 4, 12).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        hdr.int // version
+        val vCount = hdr.int
+        val vBuf = java.nio.ByteBuffer.wrap(bytes, 16, vCount * 80).order(java.nio.ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+
+        var leftSumX = 0.0
+        var leftCount = 0
+        var rightSumX = 0.0
+        var rightCount = 0
+        for (i in 0 until vCount) {
+            val base = i * 20
+            val x = vBuf.get(base)
+            val wFoot = -vBuf.get(base + 12)
+            if (wFoot > 0.5f) {
+                if (x > 0f) {
+                    leftSumX += x
+                    leftCount++
+                } else {
+                    rightSumX += x
+                    rightCount++
+                }
+            }
+        }
+        assertTrue("Expected standing (+X) foot vertices", leftCount > 500)
+        assertTrue("Expected tucked (-X) foot vertices", rightCount > 500)
+        val leftMeanX = (leftSumX / leftCount).toFloat()
+        val rightMeanX = (rightSumX / rightCount).toFloat()
+        assertEquals("Left standing foot should center around +0.174 to match shader centering shift", 0.174f, leftMeanX, 0.010f)
+        assertEquals("Left and right feet should be symmetric around body midline X=0", 0f, (leftMeanX + rightMeanX) * 0.5f, 0.010f)
     }
 }
