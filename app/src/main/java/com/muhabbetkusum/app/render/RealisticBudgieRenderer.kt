@@ -396,7 +396,8 @@ class RealisticBudgieRenderer {
         val footDark = shadeColor(footBase, 0.55f)
         val clawColor = if (isPinkFoot) 0xFFD9C5BC.toInt() else 0xFF3E424A.toInt()
 
-        drawSingleGrippingFoot(canvas, 174f + shudderX, 303f, footHighlight, footBase, footDark, clawColor)
+        val standFootCenter = (pose.oneFootTuck / 0.85f).coerceIn(0f, 1f)
+        drawSingleGrippingFoot(canvas, 174f + standFootCenter * 19f + shudderX, 303f, footHighlight, footBase, footDark, clawColor)
 
         if (pose.wingStretch > 0.15f) {
             val stretch = pose.wingStretch

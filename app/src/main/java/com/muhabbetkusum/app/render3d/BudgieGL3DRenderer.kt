@@ -86,6 +86,7 @@ class BudgieGL3DRenderer {
     private var glbUCheekFluff = 0
     private var glbUTailFan = 0
     private var glbUOneFootTuck = 0
+    private var glbUStandFootCenter = 0
     private var glbUWingStretch = 0
     private var glbUBeakOpen = 0
 
@@ -194,6 +195,7 @@ class BudgieGL3DRenderer {
         glbUCheekFluff = GLES20.glGetUniformLocation(glbProgram, "uCheekFluff")
         glbUTailFan = GLES20.glGetUniformLocation(glbProgram, "uTailFan")
         glbUOneFootTuck = GLES20.glGetUniformLocation(glbProgram, "uOneFootTuck")
+        glbUStandFootCenter = GLES20.glGetUniformLocation(glbProgram, "uStandFootCenter")
         glbUWingStretch = GLES20.glGetUniformLocation(glbProgram, "uWingStretch")
         glbUBeakOpen = GLES20.glGetUniformLocation(glbProgram, "uBeakOpen")
 
@@ -525,9 +527,10 @@ class BudgieGL3DRenderer {
         GLES20.glUniform1f(glbUFluff, pose.fluffAmount)
         GLES20.glUniform1f(glbUCheekFluff, pose.cheekFluff)
         GLES20.glUniform1f(glbUTailFan, pose.tailFan)
-        // Smoothly tuck welded GLB -X foot completely inside belly as the articulated scratching leg lifts off perch!
-        val scratchFootHide = (pose.scratchNeckProgress / 0.10f).coerceIn(0f, 1f)
-        GLES20.glUniform1f(glbUOneFootTuck, maxOf(pose.oneFootTuck, scratchFootHide))
+        // Smoothly tuck welded GLB -X foot inside belly (one-foot rest/sleep OR neck scratch),
+        // and center the standing +X foot directly beneath the body midline during one-foot sleep/rest!
+        GLES20.glUniform1f(glbUOneFootTuck, computeRightFootTuck(pose.oneFootTuck, pose.scratchNeckProgress))
+        GLES20.glUniform1f(glbUStandFootCenter, computeStandingFootCenter(pose.oneFootTuck))
         GLES20.glUniform1f(glbUWingStretch, pose.wingStretch)
         GLES20.glUniform1f(glbUBeakOpen, pose.beakOpen)
 
@@ -866,7 +869,8 @@ class BudgieGL3DRenderer {
         setColorUniform(uPrimaryColor, footColor)
         setColorUniform(uSecondaryColor, footDark)
 
-        drawSingleFoot3D(x = 0.095f, y = -0.52f, z = 0.02f, stretch = 0f)
+        val standFootX = 0.095f * (1f - computeStandingFootCenter(pose.oneFootTuck))
+        drawSingleFoot3D(x = standFootX, y = -0.52f, z = 0.02f, stretch = 0f)
 
         val tuckLift = pose.oneFootTuck * 0.15f
         if (pose.oneFootTuck < 0.85f || pose.wingStretch > 0.15f) {
@@ -1268,6 +1272,18 @@ class BudgieGL3DRenderer {
     companion object {
         private const val TAG = "BudgieGL3DRenderer"
 
+        internal fun computeStandingFootCenter(oneFootTuck: Float): Float {
+            // Reach full centering by 0.85 so BEAK_GRINDING (0.85), ONE_FOOT_REST (1.0),
+            // DAY_NAP (1.0), and NIGHT_SLEEP (1.0) all center the standing foot directly under the body.
+            return (oneFootTuck / 0.85f).coerceIn(0f, 1f)
+        }
+
+        internal fun computeRightFootTuck(oneFootTuck: Float, scratchNeckProgress: Float): Float {
+            val sleepFootTuck = computeStandingFootCenter(oneFootTuck)
+            val scratchFootHide = (scratchNeckProgress / 0.10f).coerceIn(0f, 1f)
+            return maxOf(sleepFootTuck, scratchFootHide)
+        }
+
         private const val PART_BODY = 0
         private const val PART_HEAD = 1
         private const val PART_WING = 2
@@ -1309,6 +1325,7 @@ class BudgieGL3DRenderer {
             uniform float uCheekFluff;
             uniform float uTailFan;
             uniform float uOneFootTuck;
+            uniform float uStandFootCenter;
             uniform float uWingStretch;
             uniform float uBeakOpen;
 
@@ -1415,12 +1432,61 @@ class BudgieGL3DRenderer {
                     nrm = normalize(rotY(nrm, uHeadEuler.y * rw));
                 }
 
-                // 5. Right (-X) Foot One-Foot Perch Tuck (cleanly inside belly feathers) & Leg Stretch
+                // 5. Right (-X) Foot Tuck & Leg Stretch + Standing Left (+X) Foot Centering
                 float wRightFoot = wFoot * step(aPos.x, 0.0);
+                float wLeftFoot = wFoot * (1.0 - step(aPos.x, 0.0));
                 if (wRightFoot > 0.001) {
-                    vec3 tuckTarget = vec3(-0.14, -0.32, -0.02);
-                    pos = mix(pos, tuckTarget, uOneFootTuck * 0.90 * wRightFoot);
+                    vec3 tuckTarget = vec3(-0.140, -0.260, -0.080);
+                    float rMask = smoothstep(0.0, 0.45, wRightFoot);
+                    pos = mix(pos, tuckTarget, uOneFootTuck * 0.98 * rMask);
                     pos += vec3(-0.06, -0.08, -0.22) * uWingStretch * wRightFoot;
+                }
+                if (uStandFootCenter > 0.001 && wLeftFoot > 0.001) {
+                    float lMask = smoothstep(0.0, 0.45, wLeftFoot);
+                    float cAmt = uStandFootCenter * lMask;
+                    // Straighten slight outward foot splay around perch grip so leg stands vertically centered
+                    vec3 gripPivot = vec3(0.174, -0.520, 0.004);
+                    vec3 relF = pos - gripPivot;
+                    relF = rotZ(relF, -0.14 * cAmt);
+                    relF = rotY(relF, 0.07 * cAmt);
+                    pos = relF + gripPivot;
+                    nrm = rotZ(nrm, -0.14 * cAmt);
+                    nrm = normalize(rotY(nrm, 0.07 * cAmt));
+                    // Shift standing foot horizontally to body midline (X ~= 0) following perch curvature
+                    pos += vec3(-0.174, 0.011, -0.008) * cAmt;
+                    // Tuck upper tarsus bridge ring cleanly inside belly interior so tarsus rises from center
+                    float topRing = smoothstep(-0.458, -0.422, aPos.y);
+                    float backBridge = 1.0 - smoothstep(-0.068, -0.035, aPos.z);
+                    pos.y += (0.075 * topRing + 0.035 * topRing * backBridge) * cAmt;
+                }
+                if (wFoot < 0.01 && aRig.w < 0.15 && aPos.y < -0.34 && aPos.z > -0.19 && aPos.z < 0.03) {
+                    float rimY = 1.0 - smoothstep(-0.402, -0.345, aPos.y);
+                    // Drawstring-close right (-X) leg socket when right foot is tucked inside belly
+                    if (uOneFootTuck > 0.001 && aPos.x < -0.05) {
+                        float dXZ = length(aPos.xz - vec2(-0.145, -0.085));
+                        float pinch = (1.0 - smoothstep(0.042, 0.082, dXZ)) * rimY * uOneFootTuck;
+                        float targetX = -0.145 * uBodyScale.x;
+                        float targetZ = (-0.085 - 0.04) * uBodyScale.z + 0.04;
+                        pos.x = mix(pos.x, targetX, pinch * 0.96);
+                        pos.z = mix(pos.z, targetZ, pinch * 0.96);
+                        pos.y += 0.034 * pinch;
+                    }
+                    // Drawstring-close vacated left (+X) leg socket as standing foot centers to midline
+                    if (uStandFootCenter > 0.001 && aPos.x > 0.05) {
+                        float dXZ = length(aPos.xz - vec2(0.141, -0.085));
+                        float pinch = (1.0 - smoothstep(0.042, 0.082, dXZ)) * rimY * uStandFootCenter;
+                        float targetX = 0.141 * uBodyScale.x;
+                        float targetZ = (-0.085 - 0.04) * uBodyScale.z + 0.04;
+                        pos.x = mix(pos.x, targetX, pinch * 0.96);
+                        pos.z = mix(pos.z, targetZ, pinch * 0.96);
+                        pos.y += 0.042 * pinch;
+                    }
+                    // Gently puff central lower belly feathers into a cozy pillow around the centered leg
+                    if (uStandFootCenter > 0.001) {
+                        float lowerY = (1.0 - smoothstep(-0.395, -0.340, aPos.y)) * smoothstep(-0.180, -0.060, aPos.z);
+                        float centerMask = 1.0 - smoothstep(0.0, 0.120, abs(aPos.x));
+                        pos.y -= 0.015 * lowerY * centerMask * uStandFootCenter;
+                    }
                 }
 
                 vec4 worldPos = uModel * vec4(pos, 1.0);
