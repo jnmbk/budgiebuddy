@@ -39,8 +39,8 @@ jobs:
         with:
           gradle-version: '8.8'
 
-      - name: Run tests and build APK
-        run: gradle --no-daemon testDebugUnitTest assembleDebug
+      - name: Run tests and build release APK
+        run: gradle --no-daemon testDebugUnitTest assembleRelease
 
       - name: Upload APK to Release
         env:
@@ -48,5 +48,5 @@ jobs:
           TAG_NAME: ${{ steps.meta.outputs.tag }}
         run: |
           APK_NAME="budgiebuddy-${TAG_NAME}.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "${APK_NAME}"
+          cp app/build/outputs/apk/release/app-release.apk "${APK_NAME}"
           gh release upload "${TAG_NAME}" "${APK_NAME}" --clobber
