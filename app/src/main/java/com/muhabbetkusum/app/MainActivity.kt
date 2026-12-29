@@ -73,7 +73,18 @@ class MainActivity : ComponentActivity() {
                 )
             }
         )
-        companionEngine = BudgieBehaviorEngine(enableFiveTapFlyAway = false)
+        companionEngine = BudgieBehaviorEngine(
+            enableFiveTapFlyAway = false,
+            onSoundRequest = { soundType ->
+                val care = repo.careState.value
+                val isNight = behaviorEngine.forceNightPreview || BudgieSleepAndCareLogic.isNightSleepNow(care)
+                soundEngine.play(
+                    type = soundType,
+                    soundEnabled = care.soundEnabled,
+                    isNightQuiet = isNight && care.nightQuietMode
+                )
+            }
+        )
 
         handleIntent(intent)
         requestNotificationPermissionIfNeeded()
@@ -212,11 +223,19 @@ private fun MainAppContent(
                     onFeed = {
                         repo.feedBird()
                         behaviorEngine.triggerBehavior(BudgieBehavior.EAT_SEEDS, playSound = true)
+                        if (careState.companionEnabled) {
+                            companionEngine.triggerBehavior(BudgieBehavior.CURIOUS_TILT, playSound = false)
+                            companionEngine.scheduleBehavior(BudgieBehavior.EAT_SEEDS, delaySec = 3.2f, playSound = true)
+                        }
                         onRefreshWidgets()
                     },
                     onWater = {
                         repo.waterBird()
                         behaviorEngine.triggerBehavior(BudgieBehavior.DRINK_WATER, playSound = true)
+                        if (careState.companionEnabled) {
+                            companionEngine.triggerBehavior(BudgieBehavior.CURIOUS_TILT, playSound = false)
+                            companionEngine.scheduleBehavior(BudgieBehavior.DRINK_WATER, delaySec = 3.0f, playSound = true)
+                        }
                         onRefreshWidgets()
                     },
                     onToggleNap = {

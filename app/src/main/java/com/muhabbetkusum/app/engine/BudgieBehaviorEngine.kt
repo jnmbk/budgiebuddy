@@ -40,11 +40,17 @@ class BudgieBehaviorEngine(
     private var smoothFluff = 0f
     private var smoothCheekFluff = 0f
     private var smoothOneFoot = 0f
+    private var smoothScratchNeck = 0f
     private var smoothSleepTuck = 0f
     private var smoothDrowsy = 0f
     private var smoothPreen = 0f
     private var smoothEat = 0f
     private var smoothDrink = 0f
+
+    // Scheduled delayed behavior (used so 2nd companion bird eats/drinks politely in turn!)
+    private var pendingBehavior: BudgieBehavior? = null
+    private var pendingDelaySec = 0f
+    private var pendingPlaySound = true
 
     // Branch hopping state: 0 = main lower perch, 1 = upper side perch
     private var currentBranch = 0
@@ -59,6 +65,12 @@ class BudgieBehaviorEngine(
 
     private var curiousTiltTarget = 16f
     var forceNightPreview: Boolean = false
+
+    fun scheduleBehavior(behavior: BudgieBehavior, delaySec: Float, playSound: Boolean = true) {
+        pendingBehavior = behavior
+        pendingDelaySec = delaySec.coerceAtLeast(0f)
+        pendingPlaySound = playSound
+    }
 
     fun triggerBehavior(behavior: BudgieBehavior, playSound: Boolean = true) {
         currentBehavior = behavior
@@ -75,10 +87,11 @@ class BudgieBehaviorEngine(
             BudgieBehavior.WING_FLAP -> 1.5f
             BudgieBehavior.FLY_TO_BRANCH -> 1.35f
             BudgieBehavior.FLY_AWAY -> 1.25f
-            BudgieBehavior.YAWNING -> 1.7f
+            BudgieBehavior.YAWNING -> 2.35f
+            BudgieBehavior.SCRATCH_NECK -> 2.85f
             BudgieBehavior.BEAK_GRINDING -> 2.6f
-            BudgieBehavior.EAT_SEEDS -> 3.6f
-            BudgieBehavior.DRINK_WATER -> 3.4f
+            BudgieBehavior.EAT_SEEDS -> 3.4f
+            BudgieBehavior.DRINK_WATER -> 3.2f
             BudgieBehavior.DAY_NAP -> 12f
             BudgieBehavior.NIGHT_SLEEP -> 30f
         }
@@ -105,6 +118,7 @@ class BudgieBehaviorEngine(
                 BudgieBehavior.FLY_AWAY -> onSoundRequest(BudgieSoundType.WING_FLAP)
                 BudgieBehavior.BEAK_GRINDING -> onSoundRequest(BudgieSoundType.BEAK_GRIND)
                 BudgieBehavior.YAWNING -> onSoundRequest(BudgieSoundType.YAWN_SQUEAK)
+                BudgieBehavior.SCRATCH_NECK -> onSoundRequest(BudgieSoundType.PET_PURR)
                 BudgieBehavior.EAT_SEEDS -> onSoundRequest(BudgieSoundType.SEED_EAT)
                 BudgieBehavior.DRINK_WATER -> onSoundRequest(BudgieSoundType.WATER_DRINK)
                 BudgieBehavior.PETTING_BLISS -> onSoundRequest(BudgieSoundType.PET_PURR)
@@ -199,6 +213,16 @@ class BudgieBehaviorEngine(
         behaviorElapsedSec += dt
         pettingHeat = (pettingHeat - dt * 0.55f).coerceAtLeast(0f)
 
+        // Fire scheduled delayed behavior (e.g., companion bird eating/drinking in turn!)
+        val nextScheduled = pendingBehavior
+        if (nextScheduled != null) {
+            pendingDelaySec -= dt
+            if (pendingDelaySec <= 0f) {
+                pendingBehavior = null
+                triggerBehavior(nextScheduled, playSound = pendingPlaySound)
+            }
+        }
+
         val isNight = forceNightPreview || BudgieSleepAndCareLogic.isNightSleepNow(careState, nowMs)
 
         // Handle 5-minute fly-away hide state (Floating Overlay bird only)
@@ -274,7 +298,7 @@ class BudgieBehaviorEngine(
             if (currentBehavior == BudgieBehavior.FLY_TO_BRANCH) {
                 currentBranch = targetBranch
                 triggerBehavior(BudgieBehavior.CURIOUS_TILT, playSound = false)
-            } else if (currentBehavior == BudgieBehavior.PREENING) {
+            } else if (currentBehavior == BudgieBehavior.PREENING || currentBehavior == BudgieBehavior.SCRATCH_NECK) {
                 triggerBehavior(BudgieBehavior.FLUFF_SHUDDER, playSound = false)
             } else if (currentBehavior == BudgieBehavior.YAWNING && careState.daytimeNapsEnabled && rng.nextFloat() < 0.35f) {
                 onRequestSpontaneousNap?.invoke()
@@ -310,6 +334,7 @@ class BudgieBehaviorEngine(
         var targetFluff = 0f
         var targetCheekFluff = pettingHeat
         var targetOneFoot = 0f
+        var targetScratchNeck = 0f
         var targetSleepTuck = 0f
         var targetDrowsy = 0f
         var targetPreen = 0f
@@ -431,11 +456,30 @@ class BudgieBehaviorEngine(
             }
             BudgieBehavior.FLY_TO_BRANCH, BudgieBehavior.FLY_AWAY -> Unit
             BudgieBehavior.YAWNING -> {
-                val env = sin(p * PI.toFloat())
-                beakOpen = env * 0.96f
-                headTilt = 9f * env
-                headOffY = -5f * env
-                targetDrowsy = 0.45f * env
+                // Authentic budgerigar yawn: smooth open -> wide hold showing pink tongue -> cozy close!
+                val env = when {
+                    p < 0.22f -> sin((p / 0.22f) * PI.toFloat() * 0.5f)
+                    p < 0.72f -> 0.94f + 0.06f * sin((p - 0.22f) / 0.50f * PI.toFloat())
+                    else -> sin(((1f - p) / 0.28f) * PI.toFloat() * 0.5f)
+                }
+                beakOpen = env
+                headTilt = 7f * env
+                headOffY = -7f * env
+                targetDrowsy = 0.72f * env
+                targetFluff = 0.28f * env
+            }
+            BudgieBehavior.SCRATCH_NECK -> {
+                // Authentic budgerigar neck scratch: tilts head down toward raised foot & rubs neck feathers!
+                val env = when {
+                    p < 0.18f -> sin((p / 0.18f) * PI.toFloat() * 0.5f)
+                    p < 0.82f -> 1f
+                    else -> sin(((1f - p) / 0.18f) * PI.toFloat() * 0.5f)
+                }
+                targetScratchNeck = env
+                targetFluff = 0.36f * env
+                targetCheekFluff = 0.75f * env
+                targetDrowsy = 0.78f * env
+                headTilt = -18f * env + sin(behaviorElapsedSec * 22f) * 2.5f * env
             }
             BudgieBehavior.BEAK_GRINDING -> {
                 targetFluff = 0.62f
@@ -487,6 +531,7 @@ class BudgieBehaviorEngine(
         smoothFluff += (targetFluff - smoothFluff) * lerp
         smoothCheekFluff += (targetCheekFluff - smoothCheekFluff) * lerp
         smoothOneFoot += (targetOneFoot - smoothOneFoot) * (dt * 4.5f).coerceAtMost(1f)
+        smoothScratchNeck += (targetScratchNeck - smoothScratchNeck) * (dt * 7.5f).coerceAtMost(1f)
         smoothSleepTuck += (targetSleepTuck - smoothSleepTuck) * (dt * 2.8f).coerceAtMost(1f)
         smoothDrowsy += (targetDrowsy - smoothDrowsy) * lerp
         smoothPreen += (targetPreen - smoothPreen) * lerp
@@ -515,6 +560,7 @@ class BudgieBehaviorEngine(
             tailWagDeg = tailWag,
             tailFan = tailFan,
             oneFootTuck = smoothOneFoot,
+            scratchNeckProgress = smoothScratchNeck,
             preenProgress = smoothPreen,
             eatProgress = smoothEat,
             drinkProgress = smoothDrink,
@@ -536,15 +582,16 @@ class BudgieBehaviorEngine(
     ) {
         val roll = rng.nextFloat()
         when {
-            roll < 0.16f -> triggerBehavior(BudgieBehavior.CURIOUS_TILT, playSound = false)
-            roll < 0.28f -> triggerBehavior(BudgieBehavior.PREENING, playSound = false)
-            roll < 0.40f -> triggerBehavior(BudgieBehavior.ONE_FOOT_REST, playSound = false)
-            roll < 0.50f -> triggerBehavior(BudgieBehavior.WING_STRETCH, playSound = false)
-            roll < 0.62f -> triggerBehavior(BudgieBehavior.FLUFF_SHUDDER, playSound = false)
+            roll < 0.14f -> triggerBehavior(BudgieBehavior.CURIOUS_TILT, playSound = false)
+            roll < 0.24f -> triggerBehavior(BudgieBehavior.PREENING, playSound = false)
+            roll < 0.34f -> triggerBehavior(BudgieBehavior.SCRATCH_NECK, playSound = false)
+            roll < 0.44f -> triggerBehavior(BudgieBehavior.ONE_FOOT_REST, playSound = false)
+            roll < 0.54f -> triggerBehavior(BudgieBehavior.WING_STRETCH, playSound = false)
+            roll < 0.64f -> triggerBehavior(BudgieBehavior.FLUFF_SHUDDER, playSound = false)
             roll < 0.74f -> triggerBehavior(BudgieBehavior.FLY_TO_BRANCH, playSound = true)
             roll < 0.82f -> triggerBehavior(BudgieBehavior.BEAK_GRINDING, playSound = true)
-            roll < 0.89f -> triggerBehavior(BudgieBehavior.YAWNING, playSound = false)
-            roll < 0.95f -> triggerBehavior(BudgieBehavior.HEAD_BOB, playSound = true)
+            roll < 0.90f -> triggerBehavior(BudgieBehavior.YAWNING, playSound = true)
+            roll < 0.96f -> triggerBehavior(BudgieBehavior.HEAD_BOB, playSound = true)
             roll < 0.98f -> triggerBehavior(BudgieBehavior.WING_FLAP, playSound = true)
             else -> {
                 if (careState.daytimeNapsEnabled && careState.energy < 0.80f) {

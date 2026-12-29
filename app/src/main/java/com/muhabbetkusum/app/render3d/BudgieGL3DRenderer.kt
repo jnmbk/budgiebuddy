@@ -87,6 +87,7 @@ class BudgieGL3DRenderer {
     private var glbUTailFan = 0
     private var glbUOneFootTuck = 0
     private var glbUWingStretch = 0
+    private var glbUBeakOpen = 0
 
     private var glbUHeadColor = 0
     private var glbUUpperColor = 0
@@ -194,6 +195,7 @@ class BudgieGL3DRenderer {
         glbUTailFan = GLES20.glGetUniformLocation(glbProgram, "uTailFan")
         glbUOneFootTuck = GLES20.glGetUniformLocation(glbProgram, "uOneFootTuck")
         glbUWingStretch = GLES20.glGetUniformLocation(glbProgram, "uWingStretch")
+        glbUBeakOpen = GLES20.glGetUniformLocation(glbProgram, "uBeakOpen")
 
         glbUHeadColor = GLES20.glGetUniformLocation(glbProgram, "uHeadColor")
         glbUUpperColor = GLES20.glGetUniformLocation(glbProgram, "uUpperColor")
@@ -227,20 +229,20 @@ class BudgieGL3DRenderer {
             assetModel.loadGL(context)
         }
 
-        // Always create prop meshes (3D branches, bowls, leaves/hearts); create bird fallback only if needed
+        // Always create prop & detail meshes (branches, bowls, lower mandible/tongue, scratching foot/toes)
         perchMesh = BudgieMesh3D.createPerchMesh()
         bowlMesh = BudgieMesh3D.createBowlMesh()
         sphereMesh = BudgieMesh3D.createSphereMesh(18, 22, 1f)
+        lowerBeakMesh = BudgieMesh3D.createLowerBeakMesh()
+        toeMesh = BudgieMesh3D.createCurvedToeMesh()
         if (!assetModel.isLoaded) {
             torsoMesh = BudgieMesh3D.createTorsoAndNeckMesh()
             headMesh = BudgieMesh3D.createHeadMesh()
             upperBeakMesh = BudgieMesh3D.createUpperBeakMesh()
-            lowerBeakMesh = BudgieMesh3D.createLowerBeakMesh()
             cereMesh = BudgieMesh3D.createCereMesh()
             leftWingMesh = BudgieMesh3D.createWingMesh(+1f)
             rightWingMesh = BudgieMesh3D.createWingMesh(-1f)
             tailMesh = BudgieMesh3D.createTailMesh()
-            toeMesh = BudgieMesh3D.createCurvedToeMesh()
         }
 
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
@@ -350,7 +352,7 @@ class BudgieGL3DRenderer {
                 worldOffsetY = companionPose.perchPosY * 0.65f,
                 worldOffsetZ = -0.05f + companionPose.perchPosZ * 0.65f,
                 facingYawDeg = -28f,
-                drawProps = false,
+                drawProps = drawProps && (companionPose.eatProgress > 0.04f || companionPose.drinkProgress > 0.04f),
                 camX = camX,
                 camY = camY,
                 camZ = camZ
@@ -408,7 +410,8 @@ class BudgieGL3DRenderer {
         Matrix.rotateM(rootMatrix, 0, bodyPitch, 1f, 0f, 0f)
         Matrix.translateM(rootMatrix, 0, 0f, 0.52f, 0f)
 
-        if (assetModel.isLoaded && glbProgram != 0) {
+        val usedGlb = assetModel.isLoaded && glbProgram != 0
+        if (usedGlb) {
             drawGlbBudgie3D(
                 appearance = appearance,
                 pose = pose,
@@ -424,35 +427,46 @@ class BudgieGL3DRenderer {
             drawProceduralBudgie3D(appearance, pose, markingColor, breathX, breathY, breathZ)
         }
 
-        // Restore procedural shader for 3D bowls & floating love orbs aligned with bird's beak
-        if (drawProps) {
+        // Procedural shader for GLB open-mouth/tongue, scratching foot/leg, 3D bowls, and love orbs
+        val needsGlbDetail = usedGlb && (pose.beakOpen > 0.14f || pose.scratchNeckProgress > 0.04f)
+        val needsProps = drawProps && (pose.eatProgress > 0.04f || pose.drinkProgress > 0.04f || pose.pettingIntensity > 0.08f)
+        if (needsGlbDetail || needsProps) {
             GLES20.glUseProgram(program)
             GLES20.glUniform3f(uCameraPos, camX, camY, camZ)
             GLES20.glUniform1f(uTime, pose.timeSec)
             GLES20.glUniform1f(uNightMix, if (pose.isNightAmbiance) 1f else 0f)
 
-            if (pose.eatProgress > 0.04f) {
-                drawPropBowl3D(
-                    isWater = false,
-                    progress = pose.eatProgress,
-                    worldOffsetX = worldOffsetX,
-                    worldOffsetY = worldOffsetY,
-                    worldOffsetZ = worldOffsetZ,
-                    facingYawDeg = facingYawDeg
-                )
+            if (usedGlb && pose.beakOpen > 0.14f) {
+                drawGlbOpenMouthAndTongue3D(appearance, pose)
             }
-            if (pose.drinkProgress > 0.04f) {
-                drawPropBowl3D(
-                    isWater = true,
-                    progress = pose.drinkProgress,
-                    worldOffsetX = worldOffsetX,
-                    worldOffsetY = worldOffsetY,
-                    worldOffsetZ = worldOffsetZ,
-                    facingYawDeg = facingYawDeg
-                )
+            if (usedGlb && pose.scratchNeckProgress > 0.04f) {
+                drawGlbScratchingFootAndLeg3D(appearance, pose)
             }
-            if (pose.pettingIntensity > 0.08f) {
-                drawFloatingLoveOrbs3D(pose, worldOffsetX, worldOffsetY, worldOffsetZ)
+
+            if (drawProps) {
+                if (pose.eatProgress > 0.04f) {
+                    drawPropBowl3D(
+                        isWater = false,
+                        progress = pose.eatProgress,
+                        worldOffsetX = worldOffsetX,
+                        worldOffsetY = worldOffsetY,
+                        worldOffsetZ = worldOffsetZ,
+                        facingYawDeg = facingYawDeg
+                    )
+                }
+                if (pose.drinkProgress > 0.04f) {
+                    drawPropBowl3D(
+                        isWater = true,
+                        progress = pose.drinkProgress,
+                        worldOffsetX = worldOffsetX,
+                        worldOffsetY = worldOffsetY,
+                        worldOffsetZ = worldOffsetZ,
+                        facingYawDeg = facingYawDeg
+                    )
+                }
+                if (pose.pettingIntensity > 0.08f) {
+                    drawFloatingLoveOrbs3D(pose, worldOffsetX, worldOffsetY, worldOffsetZ)
+                }
             }
         }
     }
@@ -496,46 +510,70 @@ class BudgieGL3DRenderer {
         val buildW = (build.bodyWidthScale / 0.88f).coerceIn(0.92f, 1.24f)
         val buildD = (build.chestDepthScale / 0.86f).coerceIn(0.92f, 1.24f)
         val headS = (build.headScale / 0.96f).coerceIn(0.94f, 1.16f)
+        val effectiveHeadScale = headS * (1f + pose.fluffAmount * 0.04f)
         GLES20.glUniform3f(glbUBodyScale, buildW * breathX, breathY, buildD * breathZ)
-        GLES20.glUniform1f(glbUHeadScale, headS * (1f + pose.fluffAmount * 0.04f))
+        GLES20.glUniform1f(glbUHeadScale, effectiveHeadScale)
         GLES20.glUniform1f(glbUFluff, pose.fluffAmount)
         GLES20.glUniform1f(glbUCheekFluff, pose.cheekFluff)
         GLES20.glUniform1f(glbUTailFan, pose.tailFan)
-        GLES20.glUniform1f(glbUOneFootTuck, pose.oneFootTuck)
+        // Tuck welded GLB -X foot neatly inside belly feathers during both ONE_FOOT_REST and SCRATCH_NECK
+        GLES20.glUniform1f(glbUOneFootTuck, maxOf(pose.oneFootTuck, pose.scratchNeckProgress))
         GLES20.glUniform1f(glbUWingStretch, pose.wingStretch)
+        GLES20.glUniform1f(glbUBeakOpen, pose.beakOpen)
 
         // Head / Neck Articulation (per-vertex SLERP angle rotation -> zero neck twist or collapse!)
         val preen = pose.preenProgress
         val sleepTuck = pose.sleepTuckAmount
+        val scratch = pose.scratchNeckProgress
+        val scratchRub = sin(pose.timeSec * 22f) * scratch * scratch
+        val yawnAmt = if (pose.behavior == BudgieBehavior.YAWNING) pose.beakOpen else 0f
         val eatEase = sin(minOf(1f, pose.eatProgress * 2.2f) * PI.toFloat() * 0.5f)
         val peckPulse = abs(sin(pose.timeSec * 14f))
         val drinkCycle = (pose.timeSec * 1.15f) % 1f
         val drinkSip = if (drinkCycle < 0.50f) sin((drinkCycle / 0.50f) * PI.toFloat()) else 0f
         val drinkSwallow = if (drinkCycle >= 0.50f) sin(((drinkCycle - 0.50f) / 0.50f) * PI.toFloat()) else 0f
         val activeFeed = maxOf(pose.eatProgress, pose.drinkProgress)
+        val idleMask = (1f - sleepTuck) * (1f - activeFeed) * (1f - scratch)
 
-        val bobY = pose.headOffsetY * 0.0045f * (1f - sleepTuck) * (1f - activeFeed)
-        val bobZ = -pose.headOffsetX * 0.0038f * (1f - sleepTuck) * (1f - activeFeed)
+        val bobY = pose.headOffsetY * 0.0045f * idleMask
+        val bobZ = -pose.headOffsetX * 0.0038f * idleMask
 
         // Note: GLB rest pose already looks naturally ~14° toward viewer (-X), so rest yaw is 0°!
         val headYaw = -preen * 70f +
-            sleepTuck * 108f +
-            sin(pose.timeSec * 0.65f) * 6.0f * (1f - sleepTuck) * (1f - activeFeed)
+            sleepTuck * 108f -
+            scratch * 18f +
+            sin(pose.timeSec * 0.65f) * 6.0f * idleMask
         val headPitch = preen * 28f +
-            sleepTuck * 14f +
+            sleepTuck * 14f -
+            yawnAmt * 15f +
+            scratch * 20f + scratchRub * 2.5f +
             (16f + 8f * peckPulse) * eatEase +
             (22f * drinkSip - 24f * drinkSwallow) * pose.drinkProgress +
-            pose.beakOpen * 3.5f * (1f - activeFeed)
-        val headRoll = -pose.headTiltDeg * 0.85f * (1f - sleepTuck) * (1f - activeFeed) - sleepTuck * 6f
+            pose.beakOpen * 2.5f * idleMask * (1f - yawnAmt)
+        val headRoll = -pose.headTiltDeg * 0.85f * idleMask -
+            sleepTuck * 6f +
+            yawnAmt * 6f +
+            scratch * 26f + scratchRub * 2.2f
+
+        val headTx = preen * -0.04f + sleepTuck * 0.022f - scratch * 0.050f
+        val headTy = bobY - preen * 0.055f - sleepTuck * 0.062f + yawnAmt * 0.024f - scratch * 0.070f -
+            eatEase * 0.015f - drinkSip * pose.drinkProgress * 0.015f
+        val headTz = bobZ - preen * 0.030f - sleepTuck * 0.072f + yawnAmt * 0.015f + scratch * 0.020f +
+            eatEase * 0.020f + drinkSip * pose.drinkProgress * 0.020f
 
         val degToRad = (PI / 180.0).toFloat()
         GLES20.glUniform3f(glbUHeadEuler, headPitch * degToRad, headYaw * degToRad, headRoll * degToRad)
-        GLES20.glUniform3f(
-            glbUHeadTrans,
-            preen * -0.04f + sleepTuck * 0.022f,
-            bobY - preen * 0.055f - sleepTuck * 0.062f - eatEase * 0.015f - drinkSip * pose.drinkProgress * 0.015f,
-            bobZ - preen * 0.030f - sleepTuck * 0.072f + eatEase * 0.020f + drinkSip * pose.drinkProgress * 0.020f
-        )
+        GLES20.glUniform3f(glbUHeadTrans, headTx, headTy, headTz)
+
+        // Store exact world transform of GLB head (rw = 1.0) so open mouth & pink tongue track seamlessly!
+        Matrix.setIdentityM(tempMatrix, 0)
+        Matrix.translateM(tempMatrix, 0, -0.015f + headTx, 0.17f + headTy, 0.14f + headTz)
+        Matrix.rotateM(tempMatrix, 0, headYaw, 0f, 1f, 0f)
+        Matrix.rotateM(tempMatrix, 0, headPitch, 1f, 0f, 0f)
+        Matrix.rotateM(tempMatrix, 0, headRoll, 0f, 0f, 1f)
+        Matrix.scaleM(tempMatrix, 0, effectiveHeadScale, effectiveHeadScale, effectiveHeadScale)
+        Matrix.translateM(tempMatrix, 0, 0.015f, -0.17f, -0.14f)
+        Matrix.multiplyMM(headMatrix, 0, rootMatrix, 0, tempMatrix, 0)
 
         // Left (+X) & Right (-X) 3D Wing Flapping + Iconic Viewer-Side Wing Stretch
         val flap = pose.wingFlapAngle
@@ -852,6 +890,117 @@ class BudgieGL3DRenderer {
         drawMesh(sphereMesh, PART_SOLID_FEATHER)
     }
 
+    /**
+     * Renders the articulated 3D open mouth cavity, glossy fleshy pink parrot tongue, and hinged
+     * lower mandible in exact GLB head space whenever the bird yawns wide or chirps!
+     */
+    private fun drawGlbOpenMouthAndTongue3D(appearance: BudgieAppearance, pose: BudgiePose) {
+        val open = pose.beakOpen.coerceIn(0f, 1f)
+        val isYawn = pose.behavior == BudgieBehavior.YAWNING
+        val tongueVis = if (isYawn) open else (open * 0.72f)
+        val tongueBob = sin(pose.timeSec * 8.5f) * 0.005f * open
+
+        // 1. Warm dark oral cavity right beneath the lifted upper beak
+        Matrix.setIdentityM(tempMatrix, 0)
+        Matrix.translateM(tempMatrix, 0, -0.068f, 0.282f - open * 0.010f, 0.416f)
+        Matrix.rotateM(tempMatrix, 0, -14f, 0f, 1f, 0f)
+        Matrix.scaleM(tempMatrix, 0, 0.036f, 0.018f + open * 0.036f, 0.040f)
+        Matrix.multiplyMM(modelMatrix, 0, headMatrix, 0, tempMatrix, 0)
+        setColorUniform(uPrimaryColor, 0xFF6B2030.toInt())
+        setColorUniform(uSecondaryColor, 0xFF3A0E18.toInt())
+        drawMesh(sphereMesh, PART_SOLID_FEATHER)
+
+        // 2. Iconic fleshy rounded pink budgerigar tongue clearly visible inside open beak!
+        if (tongueVis > 0.16f) {
+            Matrix.setIdentityM(tempMatrix, 0)
+            Matrix.translateM(
+                tempMatrix, 0,
+                -0.071f,
+                0.272f - open * 0.008f + tongueBob,
+                0.428f + open * 0.016f
+            )
+            Matrix.rotateM(tempMatrix, 0, -14f, 0f, 1f, 0f)
+            Matrix.rotateM(tempMatrix, 0, -16f + sin(pose.timeSec * 7f) * 7f, 1f, 0f, 0f)
+            val tScale = 0.65f + 0.35f * tongueVis
+            Matrix.scaleM(tempMatrix, 0, 0.024f * tScale, 0.016f * tScale, 0.044f * tScale)
+            Matrix.multiplyMM(modelMatrix, 0, headMatrix, 0, tempMatrix, 0)
+            setColorUniform(uPrimaryColor, 0xFFF58CA4.toInt())
+            setColorUniform(uSecondaryColor, 0xFFCA5A76.toInt())
+            drawMesh(sphereMesh, PART_CERAMIC)
+        }
+
+        // 3. Articulated 3D lower horn-yellow mandible swinging wide open below the pink tongue
+        val beakColor = if (appearance.eyeType == EyeType.RUBY_RED) 0xFFE5B47C.toInt() else 0xFFD0B660.toInt()
+        val beakTip = if (appearance.eyeType == EyeType.RUBY_RED) 0xFFB07845.toInt() else 0xFF836F3A.toInt()
+        Matrix.setIdentityM(tempMatrix, 0)
+        Matrix.translateM(tempMatrix, 0, -0.068f, 0.304f - open * 0.014f, 0.398f)
+        Matrix.rotateM(tempMatrix, 0, -14f, 0f, 1f, 0f)
+        Matrix.rotateM(tempMatrix, 0, 8f + open * 38f, 1f, 0f, 0f)
+        Matrix.scaleM(tempMatrix, 0, 0.80f, 0.82f, 0.82f)
+        Matrix.multiplyMM(modelMatrix, 0, headMatrix, 0, tempMatrix, 0)
+        setColorUniform(uPrimaryColor, shadeColor(beakColor, 0.90f))
+        setColorUniform(uSecondaryColor, beakTip)
+        drawMesh(lowerBeakMesh, PART_BEAK)
+    }
+
+    /**
+     * Renders an unstretched 3D scaly bird leg (tarsus) and 3 curved toes emerging smoothly from
+     * the -X belly feathers up onto the tilted -X neck/cheek for authentic foot-to-neck scratching!
+     */
+    private fun drawGlbScratchingFootAndLeg3D(appearance: BudgieAppearance, pose: BudgiePose) {
+        val s = pose.scratchNeckProgress.coerceIn(0f, 1f)
+        val rubPhase = pose.timeSec * 22f
+        val rubAmp = s * s
+        val rubX = kotlin.math.cos(rubPhase) * 0.012f * rubAmp
+        val rubY = sin(rubPhase) * 0.036f * rubAmp
+        val rubZ = kotlin.math.cos(rubPhase) * 0.018f * rubAmp
+
+        // Hip emerges naturally from -X lower belly plumage; ankle arcs outward past chest to tilted neck!
+        val hipX = -0.175f; val hipY = -0.35f; val hipZ = 0.06f
+        val arcOutX = -sin(s * PI.toFloat()) * 0.05f
+        val ankleX = -0.175f + (-0.095f * s) + arcOutX + rubX
+        val ankleY = -0.46f + (0.575f * s) + rubY
+        val ankleZ = 0.02f + (0.245f * s) + rubZ
+
+        val isPink = appearance.eyeType == EyeType.RUBY_RED || appearance.wingPattern == WingPattern.PIED
+        val footColor = if (isPink) 0xFFE8B4BA.toInt() else 0xFFB8C0C9.toInt()
+        val footDark = shadeColor(footColor, 0.62f)
+        setColorUniform(uPrimaryColor, footColor)
+        setColorUniform(uSecondaryColor, footDark)
+
+        // 1. Sleek 3D scaly tarsus leg segment connecting hip -> ankle
+        val dx = ankleX - hipX
+        val dy = ankleY - hipY
+        val dz = ankleZ - hipZ
+        val len = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(0.01f)
+        val midX = (hipX + ankleX) * 0.5f
+        val midY = (hipY + ankleY) * 0.5f
+        val midZ = (hipZ + ankleZ) * 0.5f
+        val yawDeg = Math.toDegrees(kotlin.math.atan2(dx.toDouble(), dz.toDouble())).toFloat()
+        val horiz = kotlin.math.sqrt(dx * dx + dz * dz)
+        val tiltFromUpDeg = Math.toDegrees(kotlin.math.atan2(horiz.toDouble(), dy.toDouble())).toFloat()
+
+        Matrix.setIdentityM(tempMatrix, 0)
+        Matrix.translateM(tempMatrix, 0, midX, midY, midZ)
+        Matrix.rotateM(tempMatrix, 0, yawDeg, 0f, 1f, 0f)
+        Matrix.rotateM(tempMatrix, 0, tiltFromUpDeg, 1f, 0f, 0f)
+        Matrix.scaleM(tempMatrix, 0, 0.022f, len * 0.52f, 0.022f)
+        Matrix.multiplyMM(modelMatrix, 0, rootMatrix, 0, tempMatrix, 0)
+        drawMesh(sphereMesh, PART_FOOT)
+
+        // 2. Three curved scaly toes splayed inward right onto the neck/cheek feathers!
+        for (toeSpread in listOf(-24f, 0f, 24f)) {
+            Matrix.setIdentityM(tempMatrix, 0)
+            Matrix.translateM(tempMatrix, 0, ankleX, ankleY + 0.012f, ankleZ)
+            Matrix.rotateM(tempMatrix, 0, 62f + toeSpread * 0.5f, 0f, 1f, 0f)
+            Matrix.rotateM(tempMatrix, 0, -35f + sin(rubPhase) * 10f * rubAmp, 1f, 0f, 0f)
+            Matrix.rotateM(tempMatrix, 0, -58f + toeSpread, 0f, 0f, 1f)
+            Matrix.scaleM(tempMatrix, 0, 1.05f, 1.05f, 1.05f)
+            Matrix.multiplyMM(modelMatrix, 0, rootMatrix, 0, tempMatrix, 0)
+            drawMesh(toeMesh, PART_FOOT)
+        }
+    }
+
     private fun drawPropBowl3D(
         isWater: Boolean,
         progress: Float,
@@ -1095,6 +1244,7 @@ class BudgieGL3DRenderer {
             uniform float uTailFan;
             uniform float uOneFootTuck;
             uniform float uWingStretch;
+            uniform float uBeakOpen;
 
             varying vec3 vWorldPos;
             varying vec3 vWorldNormal;
@@ -1130,6 +1280,14 @@ class BudgieGL3DRenderer {
                 float wBeak = aZoneB.y;
                 float wCheek = aZoneB.w;
                 float wHard = clamp(wFoot + wBeak + wCere + aZoneB.z, 0.0, 1.0);
+
+                // 0. Open upper beak upward during YAWNING / chirping to reveal dark mouth & pink tongue!
+                if (uBeakOpen > 0.01 && wBeak > 0.01) {
+                    vec3 beakPivot = vec3(-0.068, 0.345, 0.392);
+                    float liftAngle = -uBeakOpen * 0.42 * wBeak;
+                    pos = rotX(pos - beakPivot, liftAngle) + beakPivot;
+                    nrm = normalize(rotX(nrm, liftAngle));
+                }
 
                 // 1. BodyBuild (SLIM / CLASSIC / JUMBO) & breathing morph on torso
                 float wTorso = clamp(1.0 - aRig.x * 0.85 - aRig.w - wFoot, 0.0, 1.0);

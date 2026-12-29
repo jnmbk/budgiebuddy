@@ -90,10 +90,10 @@ class BudgieAppWidgetProvider : AppWidgetProvider() {
                 if (ids.isEmpty()) return@Thread
 
                 val updatedCare = repo.careState.value
-                val frames = buildInteractionFrames(behavior, isNight)
+                val frames = buildInteractionFrames(behavior, isNight, updatedCare.companionEnabled)
 
-                for (pose in frames) {
-                    renderAndPushWidgets(appCtx, mgr, ids, updatedCare, statusLabel, pose)
+                for ((primaryPose, compPose) in frames) {
+                    renderAndPushWidgets(appCtx, mgr, ids, updatedCare, statusLabel, primaryPose, compPose)
                     Thread.sleep(270L)
                 }
 
@@ -106,19 +106,24 @@ class BudgieAppWidgetProvider : AppWidgetProvider() {
         }.start()
     }
 
-    private fun buildInteractionFrames(behavior: BudgieBehavior, isNight: Boolean): List<BudgiePose> {
+    private fun buildInteractionFrames(
+        behavior: BudgieBehavior,
+        isNight: Boolean,
+        companionEnabled: Boolean
+    ): List<Pair<BudgiePose, BudgiePose?>> {
+        val isTurnCare = companionEnabled && (behavior == BudgieBehavior.EAT_SEEDS || behavior == BudgieBehavior.DRINK_WATER)
         return (0..5).map { idx ->
             val p = idx / 5f
             val t = idx * 0.32f
-            when (behavior) {
+            fun makePose(b: BudgieBehavior, stepIdx: Int): BudgiePose = when (b) {
                 BudgieBehavior.HEAD_BOB -> BudgiePose(
                     behavior = BudgieBehavior.HEAD_BOB,
                     timeSec = t,
-                    headOffsetY = sin(idx * 2.1f) * 10f,
-                    headTiltDeg = sin(idx * 1.8f) * 11f,
-                    beakOpen = if (idx % 2 == 0) 0.52f else 0.14f,
-                    eyePinAmount = if (idx % 2 == 0) 0.9f else 0.45f,
-                    tailWagDeg = sin(idx * 2.0f) * 8f
+                    headOffsetY = sin(stepIdx * 2.1f) * 10f,
+                    headTiltDeg = sin(stepIdx * 1.8f) * 11f,
+                    beakOpen = if (stepIdx % 2 == 0) 0.52f else 0.14f,
+                    eyePinAmount = if (stepIdx % 2 == 0) 0.9f else 0.45f,
+                    tailWagDeg = sin(stepIdx * 2.0f) * 8f
                 )
                 BudgieBehavior.PETTING_BLISS -> BudgiePose(
                     behavior = BudgieBehavior.PETTING_BLISS,
@@ -126,7 +131,7 @@ class BudgieAppWidgetProvider : AppWidgetProvider() {
                     fluffAmount = 0.55f + 0.15f * sin(p * PI.toFloat()),
                     cheekFluff = 0.92f,
                     drowsiness = 0.96f,
-                    headTiltDeg = -9f + sin(idx * 1.5f) * 4f,
+                    headTiltDeg = -9f + sin(stepIdx * 1.5f) * 4f,
                     headOffsetY = 5f,
                     pettingIntensity = 1f
                 )
@@ -134,15 +139,15 @@ class BudgieAppWidgetProvider : AppWidgetProvider() {
                     behavior = BudgieBehavior.EAT_SEEDS,
                     timeSec = t,
                     eatProgress = 1f,
-                    beakOpen = if (idx % 2 == 0) 0.35f else 0.08f,
+                    beakOpen = if (stepIdx % 2 == 0) 0.35f else 0.08f,
                     headOffsetX = -9f,
-                    headOffsetY = 10f + abs(sin(idx * 2.2f)) * 8f
+                    headOffsetY = 10f + abs(sin(stepIdx * 2.2f)) * 8f
                 )
                 BudgieBehavior.DRINK_WATER -> {
-                    val swallowing = idx >= 3
+                    val swallowing = (stepIdx % 3) == 2
                     BudgiePose(
                         behavior = BudgieBehavior.DRINK_WATER,
-                        timeSec = t,
+                        timeSec = if (swallowing) 0.65f else 0.22f,
                         drinkProgress = 1f,
                         headTiltDeg = if (swallowing) 20f else -4f,
                         headOffsetY = if (swallowing) -6f else 14f,
@@ -156,9 +161,31 @@ class BudgieAppWidgetProvider : AppWidgetProvider() {
                     fluffAmount = 0.9f,
                     oneFootTuck = 1f,
                     drowsiness = 1f,
-                    sleepTuckAmount = if (idx in 1..3) 0.45f else 1f,
+                    sleepTuckAmount = if (stepIdx in 1..3) 0.45f else 1f,
                     isNightAmbiance = isNight
                 )
+            }
+
+            if (isTurnCare) {
+                if (idx < 3) {
+                    // Bird 1 eats/drinks first while Bird 2 watches curiously!
+                    makePose(behavior, idx) to BudgiePose(
+                        behavior = BudgieBehavior.CURIOUS_TILT,
+                        timeSec = t,
+                        headTiltDeg = 12f
+                    )
+                } else {
+                    // Bird 2 takes its turn eating/drinking right after Bird 1!
+                    BudgiePose(
+                        behavior = BudgieBehavior.IDLE,
+                        timeSec = t,
+                        headTiltDeg = -8f
+                    ) to makePose(behavior, idx - 3)
+                }
+            } else {
+                val primary = makePose(behavior, idx)
+                val comp = if (companionEnabled) primary.copy(headTiltDeg = -primary.headTiltDeg * 0.6f) else null
+                primary to comp
             }
         }
     }
@@ -218,7 +245,7 @@ class BudgieAppWidgetProvider : AppWidgetProvider() {
                 )
             }
 
-            renderAndPushWidgets(context, appWidgetManager, appWidgetIds, care, statusText, pose)
+            renderAndPushWidgets(context, appWidgetManager, appWidgetIds, care, statusText, pose, null)
         }
 
         private fun renderAndPushWidgets(
@@ -227,12 +254,15 @@ class BudgieAppWidgetProvider : AppWidgetProvider() {
             appWidgetIds: IntArray,
             care: BudgieCareState,
             statusText: String,
-            pose: BudgiePose
+            pose: BudgiePose,
+            companionPoseOverride: BudgiePose?
         ) {
             val repo = BudgieRepository.getInstance(context)
             val appearance = repo.appearance.value
             val compApp = if (care.companionEnabled) repo.companionAppearance.value else null
-            val compPose = if (compApp != null) pose.copy(headTiltDeg = -pose.headTiltDeg * 0.6f) else null
+            val compPose = if (compApp != null) {
+                companionPoseOverride ?: pose.copy(headTiltDeg = -pose.headTiltDeg * 0.6f)
+            } else null
 
             val birdBitmap = BudgieGLOffscreenRenderer.renderSnapshotBitmap(
                 context = context,

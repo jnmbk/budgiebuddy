@@ -64,6 +64,11 @@ enum class BudgieBehavior(val labelTr: String, val guideTitle: String, val guide
         guideTitle = "Esneme",
         guideDesc = "Gevşediğinde veya uyku vakti yaklaştığında gagasını genişçe açarak esner."
     ),
+    SCRATCH_NECK(
+        labelTr = "Ayağıyla boynunu kaşıyor",
+        guideTitle = "Ayakla Boyun Kaşıma",
+        guideDesc = "Başını yana eğip ayağını kaldırarak boyun ve yanak tüylerini keyifle kaşır."
+    ),
     BEAK_GRINDING(
         labelTr = "Gagasını gıcırdatıp rahatlıyor",
         guideTitle = "Gaga Gıcırdatma",
@@ -114,6 +119,7 @@ data class BudgiePose(
     val tailWagDeg: Float = 0f,
     val tailFan: Float = 0f,
     val oneFootTuck: Float = 0f,
+    val scratchNeckProgress: Float = 0f,
     val preenProgress: Float = 0f,
     val eatProgress: Float = 0f,
     val drinkProgress: Float = 0f,

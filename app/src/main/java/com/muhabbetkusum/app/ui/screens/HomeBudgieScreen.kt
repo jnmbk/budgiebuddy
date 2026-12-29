@@ -236,6 +236,8 @@ fun HomeBudgieScreen(
             )
             val quickBehaviors = remember {
                 listOf(
+                    "Esne" to BudgieBehavior.YAWNING,
+                    "Boyun Kaşı" to BudgieBehavior.SCRATCH_NECK,
                     "Dala Uç" to BudgieBehavior.FLY_TO_BRANCH,
                     "Kafa Salla" to BudgieBehavior.HEAD_BOB,
                     "Kanat Ger" to BudgieBehavior.WING_STRETCH,
@@ -243,8 +245,7 @@ fun HomeBudgieScreen(
                     "Tüy Bakımı" to BudgieBehavior.PREENING,
                     "Tek Ayak" to BudgieBehavior.ONE_FOOT_REST,
                     "Kanat Çırp" to BudgieBehavior.WING_FLAP,
-                    "Gaga Gıcırdat" to BudgieBehavior.BEAK_GRINDING,
-                    "Esne" to BudgieBehavior.YAWNING
+                    "Gaga Gıcırdat" to BudgieBehavior.BEAK_GRINDING
                 )
             }
             LazyRow(

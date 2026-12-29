@@ -146,7 +146,18 @@ class BudgieOverlayService : Service() {
                 repo.hideBirdForMinutes(5)
             }
         )
-        companionEngine = BudgieBehaviorEngine(enableFiveTapFlyAway = false)
+        companionEngine = BudgieBehaviorEngine(
+            enableFiveTapFlyAway = false,
+            onSoundRequest = { soundType ->
+                val care = repo.careState.value
+                val isNight = BudgieSleepAndCareLogic.isNightSleepNow(care)
+                soundEngine.play(
+                    type = soundType,
+                    soundEnabled = care.soundEnabled,
+                    isNightQuiet = isNight && care.nightQuietMode
+                )
+            }
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -307,11 +318,19 @@ class BudgieOverlayService : Service() {
         addChip("Yem") {
             repo.feedBird()
             behaviorEngine.triggerBehavior(BudgieBehavior.EAT_SEEDS, playSound = true)
+            if (repo.careState.value.companionEnabled) {
+                companionEngine.triggerBehavior(BudgieBehavior.CURIOUS_TILT, playSound = false)
+                companionEngine.scheduleBehavior(BudgieBehavior.EAT_SEEDS, delaySec = 3.2f, playSound = true)
+            }
             BudgieAppWidgetProvider.updateAllWidgets(this)
         }
         addChip("Su") {
             repo.waterBird()
             behaviorEngine.triggerBehavior(BudgieBehavior.DRINK_WATER, playSound = true)
+            if (repo.careState.value.companionEnabled) {
+                companionEngine.triggerBehavior(BudgieBehavior.CURIOUS_TILT, playSound = false)
+                companionEngine.scheduleBehavior(BudgieBehavior.DRINK_WATER, delaySec = 3.0f, playSound = true)
+            }
             BudgieAppWidgetProvider.updateAllWidgets(this)
         }
         addChip("Uyut") {

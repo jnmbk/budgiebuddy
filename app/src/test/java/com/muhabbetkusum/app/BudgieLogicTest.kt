@@ -211,4 +211,47 @@ class BudgieLogicTest {
             assertTrue("Stub X should be removed (|x| <= 0.40)", kotlin.math.abs(x) <= 0.40f)
         }
     }
+
+    @Test
+    fun behaviorEngine_yawningOpensBeakWideAndScratchNeckRaisesFoot() {
+        val care = BudgieCareState(sleepStartHour = 23, sleepEndHour = 23)
+        val engine = BudgieBehaviorEngine()
+
+        // Yawning opens beak wide enough (> 0.85) to reveal the pink tongue
+        engine.triggerBehavior(BudgieBehavior.YAWNING, playSound = false)
+        var maxBeakOpen = 0f
+        repeat(40) {
+            val pose = engine.step(0.05f, care)
+            if (pose.beakOpen > maxBeakOpen) maxBeakOpen = pose.beakOpen
+        }
+        assertTrue("Yawning should open beak wide to reveal tongue", maxBeakOpen > 0.90f)
+
+        // Neck scratching raises foot smoothly and fluffs cheek
+        engine.triggerBehavior(BudgieBehavior.SCRATCH_NECK, playSound = false)
+        var maxScratch = 0f
+        var maxCheek = 0f
+        repeat(35) {
+            val pose = engine.step(0.05f, care)
+            if (pose.scratchNeckProgress > maxScratch) maxScratch = pose.scratchNeckProgress
+            if (pose.cheekFluff > maxCheek) maxCheek = pose.cheekFluff
+        }
+        assertTrue("SCRATCH_NECK should raise foot smoothly", maxScratch > 0.85f)
+        assertTrue("SCRATCH_NECK should fluff cheek feathers", maxCheek > 0.60f)
+    }
+
+    @Test
+    fun behaviorEngine_scheduledCompanionTurnTriggersAfterPrimaryFinishes() {
+        val care = BudgieCareState(sleepStartHour = 23, sleepEndHour = 23, companionEnabled = true)
+        val companion = BudgieBehaviorEngine()
+        companion.triggerBehavior(BudgieBehavior.CURIOUS_TILT, playSound = false)
+        companion.scheduleBehavior(BudgieBehavior.EAT_SEEDS, delaySec = 3.0f, playSound = false)
+
+        // At 1.5s companion is still waiting politely
+        repeat(30) { companion.step(0.05f, care) }
+        assertTrue("Companion should wait before its turn", companion.currentBehavior != BudgieBehavior.EAT_SEEDS)
+
+        // After 3.2s companion starts eating its turn!
+        repeat(35) { companion.step(0.05f, care) }
+        assertEquals(BudgieBehavior.EAT_SEEDS, companion.currentBehavior)
+    }
 }
