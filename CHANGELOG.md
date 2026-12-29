@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.1](https://github.com/jnmbk/budgiebuddy/compare/v1.4.0...v1.4.1) (2026-12-29)
+
+
+### Hata Düzeltmeleri
+
+* eliminate stretched toe in neck scratch with 2-bone bent leg, slow approach, and rapid scratching wiggle ([41290c9](https://github.com/jnmbk/budgiebuddy/commit/41290c978eb37fdaa8921fe1aade24d88eb735ef))
+
 ## [1.4.0](https://github.com/jnmbk/budgiebuddy/compare/v1.3.1...v1.4.0) (2026-12-29)
 
 
