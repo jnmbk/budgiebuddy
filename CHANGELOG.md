@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.2](https://github.com/jnmbk/budgiebuddy/compare/v1.5.1...v1.5.2) (2026-12-29)
+
+
+### Hata Düzeltmeleri
+
+* center standing foot under body during one-foot sleep and rest ([#11](https://github.com/jnmbk/budgiebuddy/issues/11)) ([f1a0ad1](https://github.com/jnmbk/budgiebuddy/commit/f1a0ad11d2be2077c9c194e541ccad5a006a11b4))
+
 ## [1.5.1](https://github.com/jnmbk/budgiebuddy/compare/v1.5.0...v1.5.1) (2026-12-29)
 
 
