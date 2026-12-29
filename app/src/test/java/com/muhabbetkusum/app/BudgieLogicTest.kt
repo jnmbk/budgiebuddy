@@ -271,4 +271,65 @@ class BudgieLogicTest {
         repeat(35) { companion.step(0.05f, care) }
         assertEquals(BudgieBehavior.EAT_SEEDS, companion.currentBehavior)
     }
+
+    @Test
+    fun behaviorEngine_feedOrWaterFromUpperBranchFliesToFrontFirst() {
+        val care = BudgieCareState(sleepStartHour = 23, sleepEndHour = 23)
+        val engine = BudgieBehaviorEngine()
+
+        // First fly up to the back/upper branch and settle there
+        engine.triggerBehavior(BudgieBehavior.FLY_TO_BRANCH, playSound = false)
+        repeat(30) { engine.step(0.05f, care) }
+        assertTrue("Bird should be perched on upper/back branch", engine.isOnUpperBranch())
+
+        // Trigger EAT_SEEDS -> bird must fly to front branch first before eating
+        engine.triggerBehavior(BudgieBehavior.EAT_SEEDS, playSound = false)
+        assertEquals(BudgieBehavior.FLY_TO_BRANCH, engine.currentBehavior)
+
+        // Mid-flight: still flying forward
+        repeat(10) { engine.step(0.05f, care) }
+        assertEquals(BudgieBehavior.FLY_TO_BRANCH, engine.currentBehavior)
+
+        // After flight completes (~1.15s), bird lands on front branch and begins EAT_SEEDS
+        var pose = engine.step(0.05f, care)
+        repeat(20) { pose = engine.step(0.05f, care) }
+        assertFalse("Bird should now be back on front branch", engine.isOnUpperBranch())
+        assertEquals(BudgieBehavior.EAT_SEEDS, pose.behavior)
+        assertTrue("Bird Z should be back near front branch (0)", kotlin.math.abs(pose.perchPosZ) < 0.1f)
+    }
+
+    @Test
+    fun glbAssetModel_hasNoUvSeamRigWeightMismatches() {
+        val modelFile = java.io.File("src/main/assets/budgie_model.bm3d")
+        val bytes = modelFile.readBytes()
+        val hdr = java.nio.ByteBuffer.wrap(bytes, 4, 12).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        hdr.int // version
+        val vCount = hdr.int
+        val vBuf = java.nio.ByteBuffer.wrap(bytes, 16, vCount * 80).order(java.nio.ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+
+        val seamMap = HashMap<Triple<Int, Int, Int>, FloatArray>(vCount)
+        for (i in 0 until vCount) {
+            val base = i * 20
+            val key = Triple(
+                kotlin.math.round(vBuf.get(base) * 10_000f).toInt(),
+                kotlin.math.round(vBuf.get(base + 1) * 10_000f).toInt(),
+                kotlin.math.round(vBuf.get(base + 2) * 10_000f).toInt()
+            )
+            val rig = floatArrayOf(
+                vBuf.get(base + 16),
+                vBuf.get(base + 17),
+                vBuf.get(base + 18),
+                vBuf.get(base + 19)
+            )
+            val prev = seamMap.putIfAbsent(key, rig)
+            if (prev != null) {
+                for (c in 0..3) {
+                    assertTrue(
+                        "UV seam vertices must share identical rig weights to prevent tearing",
+                        kotlin.math.abs(prev[c] - rig[c]) < 1e-4f
+                    )
+                }
+            }
+        }
+    }
 }

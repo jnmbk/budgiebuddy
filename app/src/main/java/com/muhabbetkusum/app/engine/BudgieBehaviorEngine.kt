@@ -52,12 +52,17 @@ class BudgieBehaviorEngine(
     private var pendingDelaySec = 0f
     private var pendingPlaySound = true
 
-    // Branch hopping state: 0 = main lower perch, 1 = upper side perch
+    // Branch hopping state: 0 = main lower perch, 1 = upper/back perch
     private var currentBranch = 0
     private var targetBranch = 0
     private var currentPerchX = 0f
     private var currentPerchY = 0f
     private var currentPerchZ = 0f
+    private var flightStartX = 0f
+    private var flightStartY = 0f
+    private var flightStartZ = 0f
+    private var afterFlightBehavior: BudgieBehavior? = null
+    private var afterFlightPlaySound: Boolean = true
 
     // 5-rapid-tap fly-away detector (5 taps within 2.5 seconds -> bird flies away for 5 min!)
     private val recentTapTimestamps = ArrayDeque<Long>(8)
@@ -66,6 +71,10 @@ class BudgieBehaviorEngine(
     private var curiousTiltTarget = 16f
     var forceNightPreview: Boolean = false
 
+    /** Returns true when the bird is currently perched on or flying toward the upper/back branch. */
+    fun isOnUpperBranch(): Boolean =
+        currentBranch != 0 || (currentBehavior == BudgieBehavior.FLY_TO_BRANCH && targetBranch != 0)
+
     fun scheduleBehavior(behavior: BudgieBehavior, delaySec: Float, playSound: Boolean = true) {
         pendingBehavior = behavior
         pendingDelaySec = delaySec.coerceAtLeast(0f)
@@ -73,6 +82,27 @@ class BudgieBehaviorEngine(
     }
 
     fun triggerBehavior(behavior: BudgieBehavior, playSound: Boolean = true) {
+        // When feeding or watering while perched on (or flying to) the back branch, fly forward first!
+        if ((behavior == BudgieBehavior.EAT_SEEDS || behavior == BudgieBehavior.DRINK_WATER) && isOnUpperBranch()) {
+            afterFlightBehavior = behavior
+            afterFlightPlaySound = playSound
+            currentBehavior = BudgieBehavior.FLY_TO_BRANCH
+            behaviorElapsedSec = 0f
+            behaviorDurationSec = 1.15f
+            targetBranch = 0
+            flightStartX = currentPerchX
+            flightStartY = currentPerchY
+            flightStartZ = currentPerchZ
+            if (playSound) {
+                onSoundRequest(BudgieSoundType.WING_FLAP)
+            }
+            return
+        }
+
+        if (behavior != BudgieBehavior.FLY_TO_BRANCH) {
+            afterFlightBehavior = null
+        }
+
         currentBehavior = behavior
         behaviorElapsedSec = 0f
         behaviorDurationSec = when (behavior) {
@@ -100,11 +130,9 @@ class BudgieBehaviorEngine(
         }
         if (behavior == BudgieBehavior.FLY_TO_BRANCH) {
             targetBranch = if (currentBranch == 0) 1 else 0
-        }
-        if (behavior == BudgieBehavior.EAT_SEEDS || behavior == BudgieBehavior.DRINK_WATER) {
-            // Return to main lower perch where seed/water bowls sit
-            currentBranch = 0
-            targetBranch = 0
+            flightStartX = currentPerchX
+            flightStartY = currentPerchY
+            flightStartZ = currentPerchZ
         }
         if (behavior == BudgieBehavior.FLY_AWAY) {
             flyAwayElapsedSec = 0f
@@ -266,11 +294,14 @@ class BudgieBehaviorEngine(
         }
 
         val isDayNap = BudgieSleepAndCareLogic.isDayNapActive(careState, nowMs)
+        val isCareFlight = currentBehavior == BudgieBehavior.FLY_TO_BRANCH &&
+            (afterFlightBehavior == BudgieBehavior.EAT_SEEDS || afterFlightBehavior == BudgieBehavior.DRINK_WATER)
 
         if (isNight) {
             if (currentBehavior != BudgieBehavior.NIGHT_SLEEP &&
                 currentBehavior != BudgieBehavior.EAT_SEEDS &&
-                currentBehavior != BudgieBehavior.DRINK_WATER
+                currentBehavior != BudgieBehavior.DRINK_WATER &&
+                !isCareFlight
             ) {
                 currentBehavior = BudgieBehavior.NIGHT_SLEEP
                 behaviorElapsedSec = 0f
@@ -280,7 +311,8 @@ class BudgieBehaviorEngine(
             if (currentBehavior != BudgieBehavior.DAY_NAP &&
                 currentBehavior != BudgieBehavior.BEAK_GRINDING &&
                 currentBehavior != BudgieBehavior.EAT_SEEDS &&
-                currentBehavior != BudgieBehavior.DRINK_WATER
+                currentBehavior != BudgieBehavior.DRINK_WATER &&
+                !isCareFlight
             ) {
                 currentBehavior = BudgieBehavior.DAY_NAP
                 behaviorElapsedSec = 0f
@@ -297,7 +329,14 @@ class BudgieBehaviorEngine(
         ) {
             if (currentBehavior == BudgieBehavior.FLY_TO_BRANCH) {
                 currentBranch = targetBranch
-                triggerBehavior(BudgieBehavior.CURIOUS_TILT, playSound = false)
+                val queued = afterFlightBehavior
+                val queuedSound = afterFlightPlaySound
+                afterFlightBehavior = null
+                if (queued != null) {
+                    triggerBehavior(queued, playSound = queuedSound)
+                } else {
+                    triggerBehavior(BudgieBehavior.CURIOUS_TILT, playSound = false)
+                }
             } else if (currentBehavior == BudgieBehavior.PREENING || currentBehavior == BudgieBehavior.SCRATCH_NECK) {
                 triggerBehavior(BudgieBehavior.FLUFF_SHUDDER, playSound = false)
             } else if (currentBehavior == BudgieBehavior.YAWNING && careState.daytimeNapsEnabled && rng.nextFloat() < 0.35f) {
@@ -327,9 +366,9 @@ class BudgieBehaviorEngine(
 
         val p = (behaviorElapsedSec / behaviorDurationSec).coerceIn(0f, 1f)
 
-        // Branch 3D coordinates (Main lower branch = (0,0,0), Upper/back branch = (0.36, 0.24, -0.24))
+        // Branch 3D coordinates (Main lower branch = (0,0,0), Upper/back branch = (0.34, 0.25, -0.86))
         val b0x = 0f; val b0y = 0f; val b0z = 0f
-        val b1x = 0.36f; val b1y = 0.24f; val b1z = -0.24f
+        val b1x = 0.34f; val b1y = 0.25f; val b1z = -0.86f
 
         var targetFluff = 0f
         var targetCheekFluff = pettingHeat
@@ -355,15 +394,15 @@ class BudgieBehaviorEngine(
 
         // Compute perch position (resting on currentBranch OR parabolic 3D flight arc!)
         if (currentBehavior == BudgieBehavior.FLY_TO_BRANCH) {
-            val sx = if (currentBranch == 0) b0x else b1x
-            val sy = if (currentBranch == 0) b0y else b1y
-            val sz = if (currentBranch == 0) b0z else b1z
+            val sx = flightStartX
+            val sy = flightStartY
+            val sz = flightStartZ
             val ex = if (targetBranch == 0) b0x else b1x
             val ey = if (targetBranch == 0) b0y else b1y
             val ez = if (targetBranch == 0) b0z else b1z
 
             val smoothP = p * p * (3f - 2f * p)
-            val arcLift = sin(p * PI.toFloat()) * 0.24f
+            val arcLift = sin(p * PI.toFloat()) * 0.22f
             currentPerchX = sx + (ex - sx) * smoothP
             currentPerchY = sy + (ey - sy) * smoothP + arcLift
             currentPerchZ = sz + (ez - sz) * smoothP + sin(p * PI.toFloat()) * 0.14f

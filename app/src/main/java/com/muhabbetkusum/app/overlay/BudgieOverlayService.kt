@@ -317,19 +317,23 @@ class BudgieOverlayService : Service() {
 
         addChip("Yem") {
             repo.feedBird()
+            val primaryNeedsFlight = behaviorEngine.isOnUpperBranch()
             behaviorEngine.triggerBehavior(BudgieBehavior.EAT_SEEDS, playSound = true)
             if (repo.careState.value.companionEnabled) {
                 companionEngine.triggerBehavior(BudgieBehavior.CURIOUS_TILT, playSound = false)
-                companionEngine.scheduleBehavior(BudgieBehavior.EAT_SEEDS, delaySec = 3.2f, playSound = true)
+                val delay = if (primaryNeedsFlight) 4.4f else 3.2f
+                companionEngine.scheduleBehavior(BudgieBehavior.EAT_SEEDS, delaySec = delay, playSound = true)
             }
             BudgieAppWidgetProvider.updateAllWidgets(this)
         }
         addChip("Su") {
             repo.waterBird()
+            val primaryNeedsFlight = behaviorEngine.isOnUpperBranch()
             behaviorEngine.triggerBehavior(BudgieBehavior.DRINK_WATER, playSound = true)
             if (repo.careState.value.companionEnabled) {
                 companionEngine.triggerBehavior(BudgieBehavior.CURIOUS_TILT, playSound = false)
-                companionEngine.scheduleBehavior(BudgieBehavior.DRINK_WATER, delaySec = 3.0f, playSound = true)
+                val delay = if (primaryNeedsFlight) 4.2f else 3.0f
+                companionEngine.scheduleBehavior(BudgieBehavior.DRINK_WATER, delaySec = delay, playSound = true)
             }
             BudgieAppWidgetProvider.updateAllWidgets(this)
         }

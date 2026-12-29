@@ -321,17 +321,17 @@ class BudgieGL3DRenderer {
             setColorUniform(uSecondaryColor, 0xFF4B311C.toInt())
             drawMesh(perchMesh, PART_WOOD)
 
-            // Second upper/back natural branch aligned cleanly at (+0.24 Y, -0.24 Z) above main perch
+            // Second upper/back natural branch positioned clearly behind both birds' tails (+0.25 Y, -0.86 Z)
             Matrix.setIdentityM(modelMatrix, 0)
-            Matrix.translateM(modelMatrix, 0, 0.32f, -0.34f, -0.26f)
-            Matrix.rotateM(modelMatrix, 0, -10f, 0f, 1f, 0f)
-            Matrix.rotateM(modelMatrix, 0, 4f, 0f, 0f, 1f)
-            Matrix.scaleM(modelMatrix, 0, 0.66f, 0.84f, 0.84f)
+            Matrix.translateM(modelMatrix, 0, 0.34f, -0.32f, -0.88f)
+            Matrix.rotateM(modelMatrix, 0, -8f, 0f, 1f, 0f)
+            Matrix.rotateM(modelMatrix, 0, 3f, 0f, 0f, 1f)
+            Matrix.scaleM(modelMatrix, 0, 0.74f, 0.84f, 0.84f)
             drawMesh(perchMesh, PART_WOOD)
 
             drawLeaf3D(0.92f, -0.52f, 0.10f, 22f, -24f, if (pose.isNightAmbiance) 0xFF3A6443.toInt() else 0xFF569D52.toInt())
             drawLeaf3D(0.84f, -0.56f, 0.16f, -18f, 28f, if (pose.isNightAmbiance) 0xFF2E5438.toInt() else 0xFF448444.toInt())
-            drawLeaf3D(0.98f, -0.26f, -0.18f, 26f, -18f, if (pose.isNightAmbiance) 0xFF3A6443.toInt() else 0xFF59A355.toInt())
+            drawLeaf3D(1.06f, -0.24f, -0.76f, 26f, -18f, if (pose.isNightAmbiance) 0xFF3A6443.toInt() else 0xFF59A355.toInt())
         }
 
         // 2. Primary 3D Budgerigar
