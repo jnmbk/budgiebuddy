@@ -41,7 +41,8 @@ android {
             signingConfig = signingConfigs.getByName("consistentDev")
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             signingConfig = signingConfigs.getByName("consistentDev")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
