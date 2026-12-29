@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.5.1](https://github.com/jnmbk/budgiebuddy/compare/v1.5.0...v1.5.1) (2026-12-29)
+
+
+### Hata Düzeltmeleri
+
+* prevent tail-branch clipping, fix sleep neck seam tear, and fly to front before feeding ([ade911c](https://github.com/jnmbk/budgiebuddy/commit/ade911c7584b0a6309c9ed20c9b8910932ae9308))
+
+
+### Performans İyileştirmeleri
+
+* reduce release APK size from 19.2MB to 2.3MB with R8 and OGG audio ([#8](https://github.com/jnmbk/budgiebuddy/issues/8)) ([976a3b2](https://github.com/jnmbk/budgiebuddy/commit/976a3b2b42da4aa84b199fb8471a9e0ef7ccb8a7))
+
+
+### Dokümantasyon
+
+* rewrite README for end users with app screenshots ([cbd6e5b](https://github.com/jnmbk/budgiebuddy/commit/cbd6e5b9603de72ea0b81e0b88409af1d2482688))
+
 ## [1.5.0](https://github.com/jnmbk/budgiebuddy/compare/v1.4.1...v1.5.0) (2026-12-29)
 
 
