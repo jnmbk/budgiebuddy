@@ -42,9 +42,9 @@ jobs:
         with:
           gradle-version: '8.8'
 
-      - name: Test and build Android APK
+      - name: Test and build release Android APK
         if: ${{ steps.release.outputs.release_created == 'true' }}
-        run: gradle --no-daemon testDebugUnitTest assembleDebug
+        run: gradle --no-daemon testDebugUnitTest assembleRelease
 
       - name: Upload APK to GitHub Release
         if: ${{ steps.release.outputs.release_created == 'true' }}
@@ -53,5 +53,5 @@ jobs:
           TAG_NAME: ${{ steps.release.outputs.tag_name }}
         run: |
           APK_NAME="budgiebuddy-${TAG_NAME}.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "${APK_NAME}"
+          cp app/build/outputs/apk/release/app-release.apk "${APK_NAME}"
           gh release upload "${TAG_NAME}" "${APK_NAME}" --clobber
