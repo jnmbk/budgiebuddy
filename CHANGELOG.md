@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/jnmbk/budgiebuddy/compare/v1.4.1...v1.5.0) (2026-12-29)
+
+
+### Yeni Özellikler
+
+* add custom naming for 2nd companion bird and fix upper branch camera framing ([fd9af18](https://github.com/jnmbk/budgiebuddy/commit/fd9af18372f12edb63951866eef1602e541a5f4c))
+
 ## [1.4.1](https://github.com/jnmbk/budgiebuddy/compare/v1.4.0...v1.4.1) (2026-12-29)
 
 
