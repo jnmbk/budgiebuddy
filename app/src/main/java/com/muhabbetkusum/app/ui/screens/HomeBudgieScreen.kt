@@ -1,6 +1,7 @@
 package com.muhabbetkusum.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -20,11 +22,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -33,8 +37,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,10 +75,12 @@ fun HomeBudgieScreen(
     onWater: () -> Unit,
     onToggleNap: () -> Unit,
     onTriggerBehavior: (BudgieBehavior) -> Unit,
-    onRequestSpontaneousNap: () -> Unit
+    onRequestSpontaneousNap: () -> Unit,
+    onRenameBirds: (String, String) -> Unit
 ) {
     var currentBehavior by remember { mutableStateOf(behaviorEngine.currentBehavior) }
     var nightPreview by remember { mutableStateOf(behaviorEngine.forceNightPreview) }
+    var showRenameDialog by remember { mutableStateOf(false) }
 
     val isNight = nightPreview || BudgieSleepAndCareLogic.isNightSleepNow(careState)
     val isDayNap = BudgieSleepAndCareLogic.isDayNapActive(careState)
@@ -81,6 +89,50 @@ fun HomeBudgieScreen(
         Brush.verticalGradient(listOf(Color(0xFF15243E), Color(0xFF213757), Color(0xFF2B4358)))
     } else {
         Brush.verticalGradient(listOf(Color(0xFFDBF0FA), Color(0xFFEEF8EE), Color(0xFFDDECD9)))
+    }
+
+    if (showRenameDialog) {
+        var name1 by remember(careState.name) { mutableStateOf(careState.name) }
+        var name2 by remember(careState.companionName) { mutableStateOf(careState.companionName) }
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            title = { Text(if (careState.companionEnabled) "Kuşların Adları" else "Kuşunun Adı") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = name1,
+                        onValueChange = { name1 = it.take(18) },
+                        label = { Text(if (careState.companionEnabled) "1. Kuşun Adı" else "Kuşunun Adı") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (careState.companionEnabled) {
+                        OutlinedTextField(
+                            value = name2,
+                            onValueChange = { name2 = it.take(18) },
+                            label = { Text("2. Kuşun Adı") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val final1 = name1.trim().ifBlank { careState.name }
+                    val final2 = name2.trim().ifBlank { careState.companionName }
+                    onRenameBirds(final1, final2)
+                    showRenameDialog = false
+                }) {
+                    Text("Kaydet")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) {
+                    Text("İptal")
+                }
+            }
+        )
     }
 
     Column(
@@ -95,12 +147,27 @@ fun HomeBudgieScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
-                Text(
-                    text = if (companionAppearance != null) "${careState.name} & Arkadaşı" else careState.name,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { showRenameDialog = true }
+                    .padding(vertical = 2.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = careState.displayNames(),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = "İsimleri düzenle",
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Text(
                     text = currentBehavior.labelTr,
                     style = MaterialTheme.typography.bodySmall,

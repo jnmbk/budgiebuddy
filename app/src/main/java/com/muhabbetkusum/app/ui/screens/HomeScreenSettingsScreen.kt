@@ -66,6 +66,7 @@ fun HomeScreenSettingsScreen(
 ) {
     val context = LocalContext.current
     var nameDraft by remember(careState.name) { mutableStateOf(careState.name) }
+    var companionNameDraft by remember(careState.companionName) { mutableStateOf(careState.companionName) }
     var guideExpanded by remember { mutableStateOf(false) }
 
     Column(
@@ -247,7 +248,7 @@ fun HomeScreenSettingsScreen(
                             onUpdateCare { s -> s.copy(name = nameDraft.trim()) }
                         }
                     },
-                    label = { Text("Kuşunun Adı") },
+                    label = { Text(if (careState.companionEnabled) "1. Kuşun Adı" else "Kuşunun Adı") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -258,6 +259,21 @@ fun HomeScreenSettingsScreen(
                     checked = careState.companionEnabled,
                     onCheckedChange = { enabled -> onUpdateCare { it.copy(companionEnabled = enabled) } }
                 )
+
+                if (careState.companionEnabled) {
+                    OutlinedTextField(
+                        value = companionNameDraft,
+                        onValueChange = {
+                            companionNameDraft = it.take(18)
+                            if (companionNameDraft.isNotBlank()) {
+                                onUpdateCare { s -> s.copy(companionName = companionNameDraft.trim()) }
+                            }
+                        },
+                        label = { Text("2. Kuşun Adı") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
 
                 SettingSwitchRow(
                     title = "Widget için transparan arka plan",

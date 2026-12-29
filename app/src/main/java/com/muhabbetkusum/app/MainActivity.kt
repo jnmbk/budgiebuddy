@@ -254,6 +254,10 @@ private fun MainAppContent(
                     onRequestSpontaneousNap = {
                         repo.startDayNap(15)
                         onRefreshWidgets()
+                    },
+                    onRenameBirds = { bird1Name, bird2Name ->
+                        repo.updateCareState { it.copy(name = bird1Name, companionName = bird2Name) }
+                        onRefreshWidgets()
                     }
                 )
 

@@ -148,6 +148,7 @@ enum class ScreenOffNotificationMode(val displayName: String) {
  */
 data class BudgieCareState(
     val name: String = "Maviş",
+    val companionName: String = "Limon",
     val hunger: Float = 0.85f,
     val thirst: Float = 0.85f,
     val happiness: Float = 0.90f,
@@ -172,4 +173,5 @@ data class BudgieCareState(
     val isHungry: Boolean get() = hunger < 0.35f
     val isThirsty: Boolean get() = thirst < 0.35f
     fun isHiddenNow(nowMs: Long = System.currentTimeMillis()): Boolean = hiddenUntilMs > nowMs
+    fun displayNames(): String = if (companionEnabled) "$name & $companionName" else name
 }

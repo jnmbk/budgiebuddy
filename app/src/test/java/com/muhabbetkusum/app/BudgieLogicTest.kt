@@ -160,8 +160,18 @@ class BudgieLogicTest {
             finalPose = engine.step(0.05f, care)
             if (finalPose.perchPosY > maxArcY) maxArcY = finalPose.perchPosY
         }
-        assertTrue("Bird should arc upward while flying to upper branch", maxArcY > 0.35f)
-        assertTrue("Bird should settle onto upper branch X offset", finalPose.perchPosX > 0.30f)
+        assertTrue("Bird should arc upward while flying to upper branch", maxArcY in 0.28f..0.44f)
+        assertTrue("Bird should settle onto upper branch X offset", finalPose.perchPosX > 0.25f)
+        assertTrue("Upper branch Y stays cleanly inside camera viewport", finalPose.perchPosY in 0.18f..0.28f)
+    }
+
+    @Test
+    fun careState_displayNamesIncludesCompanionNameWhenEnabled() {
+        val single = BudgieCareState(name = "Maviş", companionName = "Boncuk", companionEnabled = false)
+        assertEquals("Maviş", single.displayNames())
+
+        val pair = single.copy(companionEnabled = true)
+        assertEquals("Maviş & Boncuk", pair.displayNames())
     }
 
     @Test

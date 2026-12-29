@@ -283,18 +283,26 @@ class BudgieGL3DRenderer {
         }
 
         val hasCompanion = companionAppearance != null && companionPose != null
+        val bird1Elev = if (!pose.isHidden && pose.behavior != BudgieBehavior.FLY_AWAY) pose.perchPosY else 0f
+        val bird2Elev = if (hasCompanion && !companionPose!!.isHidden && companionPose.behavior != BudgieBehavior.FLY_AWAY) {
+            companionPose.perchPosY
+        } else 0f
+        val maxBirdY = maxOf(0f, maxOf(bird1Elev, bird2Elev)).coerceAtMost(0.45f)
+
         val aspect = viewportW.toFloat() / viewportH.toFloat()
-        val baseDist = if (aspect < 0.72f) 4.10f else 3.55f
-        val camDist = if (hasCompanion) baseDist * 1.18f else baseDist
+        val baseDist = if (aspect < 0.72f) 4.35f else 3.90f
+        val camDist = (if (hasCompanion) baseDist * 1.16f else baseDist) + maxBirdY * 0.65f
         val camYawOrbit = sin(pose.timeSec * 0.28f) * 0.08f
         val camX = -1.62f * (camDist / 3.55f) + camYawOrbit
-        val camY = 0.20f + verticalOffset
+        val camY = 0.24f + maxBirdY * 0.48f + verticalOffset
         val camZ = 3.12f * (camDist / 3.55f)
+        val targetX = (if (hasCompanion) 0.06f else 0.02f) + maxBirdY * 0.25f
+        val targetY = -0.04f + maxBirdY * 0.52f + verticalOffset
 
         Matrix.setLookAtM(
             viewMatrix, 0,
             camX, camY, camZ,
-            if (hasCompanion) 0.06f else 0.02f, -0.08f + verticalOffset, -0.06f,
+            targetX, targetY, -0.08f,
             0f, 1f, 0f
         )
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
@@ -304,7 +312,7 @@ class BudgieGL3DRenderer {
         GLES20.glUniform1f(uTime, pose.timeSec)
         GLES20.glUniform1f(uNightMix, if (pose.isNightAmbiance) 1f else 0f)
 
-        // 1. Main lower 3D wooden perch + upper side 3D wooden branch (for branch-to-branch flying!)
+        // 1. Main lower 3D wooden perch + upper/back 3D wooden branch (wide enough for both birds!)
         if (drawPerch) {
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, 0f, -0.58f, -0.02f)
@@ -313,17 +321,17 @@ class BudgieGL3DRenderer {
             setColorUniform(uSecondaryColor, 0xFF4B311C.toInt())
             drawMesh(perchMesh, PART_WOOD)
 
-            // Second upper-right natural branch so bird flies between branches!
+            // Second upper/back natural branch aligned cleanly at (+0.24 Y, -0.24 Z) above main perch
             Matrix.setIdentityM(modelMatrix, 0)
-            Matrix.translateM(modelMatrix, 0, 0.62f, -0.18f, -0.20f)
-            Matrix.rotateM(modelMatrix, 0, -14f, 0f, 1f, 0f)
-            Matrix.rotateM(modelMatrix, 0, 8f, 0f, 0f, 1f)
-            Matrix.scaleM(modelMatrix, 0, 0.52f, 0.82f, 0.82f)
+            Matrix.translateM(modelMatrix, 0, 0.32f, -0.34f, -0.26f)
+            Matrix.rotateM(modelMatrix, 0, -10f, 0f, 1f, 0f)
+            Matrix.rotateM(modelMatrix, 0, 4f, 0f, 0f, 1f)
+            Matrix.scaleM(modelMatrix, 0, 0.66f, 0.84f, 0.84f)
             drawMesh(perchMesh, PART_WOOD)
 
             drawLeaf3D(0.92f, -0.52f, 0.10f, 22f, -24f, if (pose.isNightAmbiance) 0xFF3A6443.toInt() else 0xFF569D52.toInt())
             drawLeaf3D(0.84f, -0.56f, 0.16f, -18f, 28f, if (pose.isNightAmbiance) 0xFF2E5438.toInt() else 0xFF448444.toInt())
-            drawLeaf3D(1.06f, -0.10f, -0.10f, 26f, -18f, if (pose.isNightAmbiance) 0xFF3A6443.toInt() else 0xFF59A355.toInt())
+            drawLeaf3D(0.98f, -0.26f, -0.18f, 26f, -18f, if (pose.isNightAmbiance) 0xFF3A6443.toInt() else 0xFF59A355.toInt())
         }
 
         // 2. Primary 3D Budgerigar
@@ -348,9 +356,9 @@ class BudgieGL3DRenderer {
             drawSingleBudgie3D(
                 appearance = companionAppearance!!,
                 pose = companionPose,
-                worldOffsetX = 0.36f + companionPose.perchPosX * 0.65f,
-                worldOffsetY = companionPose.perchPosY * 0.65f,
-                worldOffsetZ = -0.05f + companionPose.perchPosZ * 0.65f,
+                worldOffsetX = 0.36f + companionPose.perchPosX * 0.55f,
+                worldOffsetY = companionPose.perchPosY,
+                worldOffsetZ = -0.05f + companionPose.perchPosZ,
                 facingYawDeg = -28f,
                 drawProps = drawProps && (companionPose.eatProgress > 0.04f || companionPose.drinkProgress > 0.04f),
                 camX = camX,

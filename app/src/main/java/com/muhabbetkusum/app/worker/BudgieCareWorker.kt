@@ -44,7 +44,7 @@ class BudgieCareWorker(
 
         if (BudgieSleepAndCareLogic.shouldSendCareNotification(state, isScreenOn)) {
             val notifyThirsty = isScreenOn && state.isThirsty
-            sendGentleReminder(state.name, state.isHungry, notifyThirsty)
+            sendGentleReminder(state.displayNames(), state.isHungry, notifyThirsty)
         }
         return Result.success()
     }

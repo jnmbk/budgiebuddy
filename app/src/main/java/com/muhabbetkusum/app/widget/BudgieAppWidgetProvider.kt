@@ -302,7 +302,7 @@ class BudgieAppWidgetProvider : AppWidgetProvider() {
             for (id in appWidgetIds) {
                 val views = RemoteViews(context.packageName, R.layout.widget_budgie).apply {
                     setInt(R.id.widget_root, "setBackgroundResource", bgRes)
-                    setTextViewText(R.id.widget_name, care.name)
+                    setTextViewText(R.id.widget_name, care.displayNames())
                     setTextViewText(R.id.widget_status, statusText)
                     setImageViewBitmap(R.id.widget_bird_image, birdBitmap)
                     setOnClickPendingIntent(R.id.widget_name, openAppPi)

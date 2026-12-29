@@ -154,6 +154,7 @@ class BudgieRepository private constructor(context: Context) {
         val now = System.currentTimeMillis()
         val raw = BudgieCareState(
             name = prefs.getString(KEY_NAME, "Maviş") ?: "Maviş",
+            companionName = prefs.getString(KEY_COMPANION_NAME, "Limon") ?: "Limon",
             hunger = prefs.getFloat(KEY_HUNGER, 0.85f),
             thirst = prefs.getFloat(KEY_THIRST, 0.85f),
             happiness = prefs.getFloat(KEY_HAPPINESS, 0.90f),
@@ -185,6 +186,7 @@ class BudgieRepository private constructor(context: Context) {
     private fun saveCareState(state: BudgieCareState) {
         prefs.edit()
             .putString(KEY_NAME, state.name)
+            .putString(KEY_COMPANION_NAME, state.companionName)
             .putFloat(KEY_HUNGER, state.hunger)
             .putFloat(KEY_THIRST, state.thirst)
             .putFloat(KEY_HAPPINESS, state.happiness)
@@ -225,6 +227,7 @@ class BudgieRepository private constructor(context: Context) {
         private const val KEY_BODY_BUILD = "body_build"
 
         private const val KEY_NAME = "bird_name"
+        private const val KEY_COMPANION_NAME = "companion_bird_name"
         private const val KEY_HUNGER = "hunger"
         private const val KEY_THIRST = "thirst"
         private const val KEY_HAPPINESS = "happiness"

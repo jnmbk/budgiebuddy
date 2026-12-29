@@ -132,14 +132,22 @@ fun AppearanceScreen(
                     onClick = { editingBirdIndex = 0 },
                     shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
                 ) {
-                    Text("1. Kuş (${careState.name})")
+                    Text(
+                        text = "1. ${careState.name}",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 SegmentedButton(
                     selected = editingBirdIndex == 1,
                     onClick = { editingBirdIndex = 1 },
                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
                 ) {
-                    Text("2. Kuş (Arkadaş)")
+                    Text(
+                        text = "2. ${careState.companionName}",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

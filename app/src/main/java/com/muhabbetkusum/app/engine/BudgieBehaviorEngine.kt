@@ -327,9 +327,9 @@ class BudgieBehaviorEngine(
 
         val p = (behaviorElapsedSec / behaviorDurationSec).coerceIn(0f, 1f)
 
-        // Branch 3D coordinates (Main branch = (0,0,0), Upper-right branch = (0.48, 0.42, -0.18))
+        // Branch 3D coordinates (Main lower branch = (0,0,0), Upper/back branch = (0.36, 0.24, -0.24))
         val b0x = 0f; val b0y = 0f; val b0z = 0f
-        val b1x = 0.46f; val b1y = 0.40f; val b1z = -0.18f
+        val b1x = 0.36f; val b1y = 0.24f; val b1z = -0.24f
 
         var targetFluff = 0f
         var targetCheekFluff = pettingHeat
@@ -363,7 +363,7 @@ class BudgieBehaviorEngine(
             val ez = if (targetBranch == 0) b0z else b1z
 
             val smoothP = p * p * (3f - 2f * p)
-            val arcLift = sin(p * PI.toFloat()) * 0.34f
+            val arcLift = sin(p * PI.toFloat()) * 0.24f
             currentPerchX = sx + (ex - sx) * smoothP
             currentPerchY = sy + (ey - sy) * smoothP + arcLift
             currentPerchZ = sz + (ez - sz) * smoothP + sin(p * PI.toFloat()) * 0.14f
